@@ -1,0 +1,15 @@
+// NEEDS: arith, var-compare
+// ganglion fleet_load_balance
+// input capacity_a : int[1..25000]
+// input loaded_a : int[0..25000]
+// input capacity_b : int[1..25000]
+// input loaded_b : int[0..25000]
+// input shipment : int[1..25000]
+// let remaining_a = capacity_a - loaded_a
+// let remaining_b = capacity_b - loaded_b
+// output route : {hold, vehicle_a, vehicle_b}
+// rule shipment > remaining_a && shipment > remaining_b -> route = hold
+// rule shipment > remaining_a -> route = vehicle_b
+// rule shipment > remaining_b -> route = vehicle_a
+// rule remaining_a <= remaining_b -> route = vehicle_a
+// else -> route = vehicle_b

@@ -1,0 +1,22 @@
+ganglion dock_dispatch
+
+input gate_ok : bool
+input manifest_ok : bool
+input team_ready : bool
+input refrigerated : bool
+input cold_dock_free : bool
+input open_docks : int[0..16]
+input wait_min : int[0..1440]
+input priority : {normal, reserved, urgent}
+output route : {hold_gate, stop_manifest, wait_team, wait_dock, cold_dock, standard_dock}
+output expedited : bool
+
+rule !gate_ok                                                           -> route = hold_gate
+rule !manifest_ok                                                       -> route = stop_manifest
+rule !team_ready                                                        -> route = wait_team
+rule refrigerated && !cold_dock_free                                    -> route = wait_dock
+rule !refrigerated && open_docks == 0                                    -> route = wait_dock
+rule refrigerated && (priority == urgent || (priority == reserved && wait_min >= 30) || wait_min >= 120) -> route = cold_dock, expedited = true
+rule refrigerated                                                      -> route = cold_dock
+rule priority == urgent || (priority == reserved && wait_min >= 30) || wait_min >= 120 -> route = standard_dock, expedited = true
+else                                                                   -> route = standard_dock

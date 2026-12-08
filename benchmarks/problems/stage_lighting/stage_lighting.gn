@@ -1,0 +1,40 @@
+ganglion stage_lighting
+
+input fire_alarm : bool
+input power_bad : bool
+input link_ok : bool
+input manual_blackout : bool
+input release_blackout : bool
+input service_key : bool
+input door_open : bool
+input session : {inspection, ingress, egress, rehearsal, live}
+input cue : {standby, opening, monologue, duet, ensemble, interval, finale, bows, scene_change}
+state latched_blackout : bool = false
+output house : int[0..100] = 30
+output stage : {safe, dark, work, preset, warm, spot, split, wash, soft, full, curtain, change}
+output alert : bool
+
+rule fire_alarm                                   -> house = 100, stage = safe, alert = true
+rule power_bad                                    -> house = 100, stage = safe, alert = true
+rule !link_ok                                     -> house = 100, stage = safe, alert = true
+rule manual_blackout                              -> house = 5, stage = dark, latched_blackout = true
+rule latched_blackout && release_blackout          -> house = 30, stage = preset, latched_blackout = false
+rule latched_blackout                              -> house = 5, stage = dark
+rule service_key                                  -> house = 100, stage = work
+rule session == inspection                        -> house = 80, stage = work
+rule session == ingress && door_open               -> house = 90, stage = soft
+rule session == ingress                           -> house = 70, stage = soft
+rule session == egress                            -> house = 100, stage = soft
+rule session == rehearsal && cue == scene_change   -> house = 40, stage = work
+rule session == rehearsal                         -> house = 35, stage = wash
+rule door_open && cue == interval                  -> house = 80, stage = soft
+rule door_open                                    -> house = 10, stage = preset
+rule cue == opening                               -> house = 0, stage = warm
+rule cue == monologue                             -> house = 0, stage = spot
+rule cue == duet                                  -> house = 0, stage = split
+rule cue == ensemble                              -> house = 0, stage = wash
+rule cue == interval                              -> house = 60, stage = soft
+rule cue == finale                                -> house = 0, stage = full
+rule cue == bows                                  -> house = 15, stage = curtain
+rule cue == scene_change                          -> house = 5, stage = change
+else                                              -> house = 30, stage = preset

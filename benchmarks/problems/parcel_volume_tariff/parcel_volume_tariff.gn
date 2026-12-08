@@ -1,0 +1,14 @@
+// NEEDS: arith, var-compare, int-output-expr
+// ganglion parcel_volume_tariff
+// input length_cm : int[1..200]
+// input width_cm : int[1..200]
+// input height_cm : int[1..200]
+// input measured_g : int[1..30000]
+// input remote : bool
+// let volume_kg = ceil_div(length_cm * width_cm * height_cm, 5000)
+// let measured_kg = ceil_div(measured_g, 1000)
+// output fee_won : int[0..1120600] = 0
+// rule volume_kg >= measured_kg && remote -> fee_won = volume_kg * 700 + 600
+// rule volume_kg >= measured_kg -> fee_won = volume_kg * 700
+// rule remote -> fee_won = measured_kg * 700 + 600
+// else -> fee_won = measured_kg * 700

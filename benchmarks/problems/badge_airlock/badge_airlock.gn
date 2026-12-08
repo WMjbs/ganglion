@@ -1,0 +1,21 @@
+ganglion badge_airlock
+
+input badge : {none, guest, staff, facilities}
+input restricted : bool
+input approved : bool
+input outer_closed : bool
+input inner_closed : bool
+input occupied : bool
+input intrusion : bool
+input reset_lockdown : bool
+state locked_down : bool = false
+output unlock_inner : bool
+output status : {secured, refused, granted, lockdown}
+
+rule intrusion                                                            -> status = lockdown, locked_down = true
+rule locked_down && reset_lockdown && approved && outer_closed && inner_closed -> status = secured, locked_down = false
+rule locked_down                                                          -> status = lockdown
+rule badge == none                                                        -> status = secured
+rule !approved || !outer_closed || !inner_closed || occupied               -> status = refused
+rule badge == facilities || (badge == staff && !restricted)                -> status = granted, unlock_inner = true
+else                                                                      -> status = refused

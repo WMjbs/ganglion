@@ -1,0 +1,28 @@
+ganglion tournament_queue
+
+input cancelled : bool
+input maintenance : bool
+input roster_valid : bool
+input all_ready : bool
+input server_ready : bool
+input referee_ready : bool
+input host_start : bool
+input result_final : bool
+input format : {casual, official}
+input team_count : int[0..8]
+input latency_band : {normal, degraded}
+state phase : {gathering, locked, playing} = gathering
+output action : {cancel, suspend, finalize, halt, continue_play, fix_roster, fix_network, wait_ready, wait_server, wait_referee, await_start, launch}
+
+rule cancelled                                                     -> action = cancel, phase = gathering
+rule maintenance                                                   -> action = suspend, phase = gathering
+rule phase == playing && result_final                              -> action = finalize, phase = gathering
+rule phase == playing && (!server_ready || (format == official && !referee_ready)) -> action = halt, phase = gathering
+rule phase == playing                                              -> action = continue_play
+rule !roster_valid || team_count < 2                                -> action = fix_roster, phase = gathering
+rule latency_band == degraded                                      -> action = fix_network, phase = gathering
+rule !all_ready                                                    -> action = wait_ready, phase = gathering
+rule !server_ready                                                 -> action = wait_server, phase = gathering
+rule format == official && !referee_ready                          -> action = wait_referee, phase = gathering
+rule phase == locked && host_start                                 -> action = launch, phase = playing
+else                                                               -> action = await_start, phase = locked

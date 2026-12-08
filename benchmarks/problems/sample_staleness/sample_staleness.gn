@@ -1,0 +1,8 @@
+// NEEDS: int-state, arith
+// ganglion sample_staleness
+// input valid_sample : bool
+// state age_sec : int[0..3] = 0
+// output stale : bool
+// rule valid_sample -> age_sec = 0, stale = false
+// rule age_sec >= 2 -> age_sec = 3, stale = true
+// else -> age_sec = age_sec + 1, stale = false

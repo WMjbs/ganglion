@@ -60,6 +60,44 @@ def random_program(rng):
 
 
 class TestOptimizingCompiler(unittest.TestCase):
+    def test_deterministic_across_hash_seeds(self):
+        # set iteration order follows PYTHONHASHSEED; the compiler must not depend on it
+        import json
+        import subprocess
+        import sys
+        root = os.path.join(os.path.dirname(__file__), "..")
+        code = ("import json,sys; from ganglion.parser import parse_file; "
+                "from ganglion.optimize import compile_optimized; "
+                "print(json.dumps(compile_optimized(parse_file(sys.argv[1])).to_dict()))")
+        for name in ("benchmarks/problems/conveyor_interlock/conveyor_interlock.gn",
+                     "benchmarks/problems/badge_airlock/badge_airlock.gn", "examples/ev_charger.gn"):
+            outs = set()
+            for seed in ("0", "1", "2"):
+                env = dict(os.environ, PYTHONHASHSEED=seed)
+                r = subprocess.run([sys.executable, "-c", code, os.path.join(root, name)], cwd=root, env=env,
+                                   capture_output=True, text=True, check=True)
+                outs.add(r.stdout)
+            with self.subTest(name=name):
+                self.assertEqual(len(outs), 1)
+
+    def test_benchmark_problems_exact(self):
+        # every parsable benchmark problem compiles to a proven-exact network
+        import glob
+        from ganglion.symbolic import _space
+        root = os.path.join(os.path.dirname(__file__), "..", "benchmarks", "problems")
+        for f in sorted(glob.glob(os.path.join(root, "*", "*.gn"))):
+            try:
+                p = parse_file(f)
+            except Exception:
+                continue  # sketches of features the language does not have yet
+            with self.subTest(f=os.path.basename(f)):
+                net = compile_best(p)
+                if _space(p) <= 10 ** 6:
+                    rep = verify(p, net)
+                    self.assertTrue(rep.ok and rep.exhaustive, rep.summary())
+                else:
+                    self.assertEqual(symbolic_verify(p, net).status, "proved")
+
     def test_examples_match_hand_designs(self):
         # the optimizing rules reproduce the size of Claude's hand-designed networks
         expect = {"grade": 8, "traffic_light": 5, "thermostat": 4, "enemy_ai": 6, "irrigation": 11}

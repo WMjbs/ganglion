@@ -1,0 +1,21 @@
+ganglion serial_link_session
+
+input link_up : bool
+input integrity_ok : bool
+input frame : {none, hello, version, data, close, close_ack}
+input version_ok : bool
+state phase : {idle, negotiate, open, closing} = idle
+output reply : {none, hello_ack, ready, unsupported, nack, accept, close_ack, clear}
+
+rule !link_up                                                -> reply = clear, phase = idle
+rule frame != none && !integrity_ok                          -> reply = nack
+rule phase == idle && frame == hello                        -> reply = hello_ack, phase = negotiate
+rule phase == negotiate && frame == hello                   -> reply = hello_ack
+rule phase == negotiate && frame == version && version_ok   -> reply = ready, phase = open
+rule phase == negotiate && frame == version                  -> reply = unsupported, phase = idle
+rule phase == open && frame == data                         -> reply = accept
+rule phase == open && frame == close                        -> reply = close_ack, phase = closing
+rule phase == closing && frame == close                     -> reply = close_ack
+rule phase == closing && frame == close_ack                  -> reply = clear, phase = idle
+rule frame != none                                          -> reply = nack
+else                                                        -> reply = none

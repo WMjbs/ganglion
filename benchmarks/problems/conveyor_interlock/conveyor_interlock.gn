@@ -1,0 +1,20 @@
+ganglion conveyor_interlock
+
+input emergency : bool
+input guard_closed : bool
+input overload : bool
+input reset_fault : bool
+input mode : {production, service}
+input command : {none, start, stop, jog}
+state phase : {stopped, running, faulted} = stopped
+output motor : {off, slow, normal}
+output latched_alarm : bool
+
+rule emergency || !guard_closed || overload  -> motor = off, latched_alarm = true, phase = faulted
+rule phase == faulted && reset_fault         -> motor = off, latched_alarm = false, phase = stopped
+rule phase == faulted                        -> motor = off, latched_alarm = true
+rule command == stop                         -> motor = off, latched_alarm = false, phase = stopped
+rule mode == service && command == jog       -> motor = slow, latched_alarm = false, phase = stopped
+rule mode == service                         -> motor = off, latched_alarm = false, phase = stopped
+rule command == start || phase == running    -> motor = normal, latched_alarm = false, phase = running
+else                                         -> motor = off, latched_alarm = false, phase = stopped

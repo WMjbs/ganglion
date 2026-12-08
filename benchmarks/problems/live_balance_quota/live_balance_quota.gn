@@ -1,0 +1,10 @@
+// NEEDS: int-state, arith, var-compare, int-output-expr
+// ganglion live_balance_quota
+// input event : {top_up, debit}
+// input amount : int[1..1000000]
+// state balance : int[0..1000000] = 0
+// output new_balance : int[0..1000000] = 0
+// output accepted : bool
+// rule event == top_up && balance + amount <= 1000000 -> accepted = true, balance = balance + amount, new_balance = balance + amount
+// rule event == debit && amount <= balance -> accepted = true, balance = balance - amount, new_balance = balance - amount
+// else -> accepted = false, new_balance = balance

@@ -1,0 +1,15 @@
+// B' 우회: 누적 실패 0~3회를 enum으로 저장하며 증가를 전이로 열거한다.
+ganglion pin_attempt_lock_enum
+
+input event : {idle, valid_pin, invalid_pin, admin_reset}
+state failures : {c0, c1, c2, c3} = c0
+output open_now : bool
+output locked : bool
+
+rule event == admin_reset                         -> failures = c0
+rule failures == c3                               -> locked = true
+rule event == invalid_pin && failures == c2       -> failures = c3, locked = true
+rule event == invalid_pin && failures == c1       -> failures = c2
+rule event == invalid_pin                         -> failures = c1
+rule event == valid_pin                           -> failures = c0, open_now = true
+else                                              -> locked = false

@@ -1,0 +1,11 @@
+// B' 우회: 정수 타이머 대신 포화된 0~3초를 enum으로 열거한다.
+ganglion sample_staleness_enum
+
+input valid_sample : bool
+state age : {s0, s1, s2, s3} = s0
+output stale : bool
+
+rule valid_sample               -> age = s0
+rule age == s2 || age == s3      -> age = s3, stale = true
+rule age == s1                  -> age = s2
+else                            -> age = s1

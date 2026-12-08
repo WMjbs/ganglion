@@ -1,0 +1,27 @@
+ganglion alarm_panel
+
+input hazard : {none, smoke, exhaust, both}
+input sensor_fault : bool
+input acknowledge : bool
+input reset_alarm : bool
+state seen : {none, smoke, exhaust, both} = none
+state silenced : bool = false
+output evacuate : bool
+output siren : bool
+output service_alert : bool
+
+// 센서 고장 유무에 따라 같은 경보 전이를 적용한다.
+rule hazard == none && reset_alarm && sensor_fault        -> seen = none, silenced = false, service_alert = true
+rule hazard == none && reset_alarm                       -> seen = none, silenced = false
+rule hazard == both && seen != both && sensor_fault       -> seen = both, silenced = false, evacuate = true, siren = true, service_alert = true
+rule hazard == both && seen != both                       -> seen = both, silenced = false, evacuate = true, siren = true
+rule hazard == smoke && (seen == none || seen == exhaust) && sensor_fault -> seen = smoke, silenced = false, evacuate = true, siren = true, service_alert = true
+rule hazard == smoke && (seen == none || seen == exhaust) -> seen = smoke, silenced = false, evacuate = true, siren = true
+rule hazard == exhaust && (seen == none || seen == smoke) && sensor_fault -> seen = exhaust, silenced = false, evacuate = true, siren = true, service_alert = true
+rule hazard == exhaust && (seen == none || seen == smoke) -> seen = exhaust, silenced = false, evacuate = true, siren = true
+rule seen == none && sensor_fault                        -> service_alert = true
+rule seen == none                                        -> evacuate = false
+rule (acknowledge || silenced) && sensor_fault            -> silenced = true, evacuate = true, service_alert = true
+rule acknowledge || silenced                            -> silenced = true, evacuate = true
+rule sensor_fault                                        -> evacuate = true, siren = true, service_alert = true
+else                                                     -> evacuate = true, siren = true

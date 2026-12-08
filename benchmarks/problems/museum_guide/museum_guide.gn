@@ -1,0 +1,18 @@
+ganglion museum_guide
+
+input open_now : bool
+input guest_present : bool
+input event : {none, accept, clip_done, leave}
+input question : bool
+state phase : {welcome, exhibit, discussion} = welcome
+output action : {close, wait, invite, narrate, offer_questions, answer, farewell}
+
+rule !open_now                                 -> action = close, phase = welcome
+rule event == leave                            -> action = farewell, phase = welcome
+rule !guest_present                            -> action = wait
+rule phase == welcome && event == accept       -> action = narrate, phase = exhibit
+rule phase == welcome                          -> action = invite
+rule phase == exhibit && event == clip_done    -> action = offer_questions, phase = discussion
+rule phase == exhibit                          -> action = narrate
+rule question                                  -> action = answer
+else                                           -> action = offer_questions

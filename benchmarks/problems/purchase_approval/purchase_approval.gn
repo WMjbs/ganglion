@@ -1,0 +1,16 @@
+ganglion purchase_approval
+
+input category : {normal, sensitive, prohibited}
+input budget_reserved : bool
+input receipt_attached : bool
+input approved_vendor : bool
+input amount : int[0..1000]
+output route : {reject, supply_receipt, compliance, finance, procurement, manager, auto_approve}
+
+rule category == prohibited || !budget_reserved -> route = reject
+rule !receipt_attached                           -> route = supply_receipt
+rule category == sensitive                       -> route = compliance
+rule amount >= 500                               -> route = finance
+rule !approved_vendor                            -> route = procurement
+rule amount >= 50                                -> route = manager
+else                                             -> route = auto_approve

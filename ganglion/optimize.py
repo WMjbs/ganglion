@@ -24,6 +24,8 @@ Every network produced here must still pass `verify`; nothing in this file is tr
 """
 from __future__ import annotations
 
+import functools
+import hashlib
 import itertools
 import random
 from collections import defaultdict
@@ -37,6 +39,42 @@ from .compiler import CompileError
 from .network import Layer, Network
 
 MAX_TERMS = 20000
+
+
+# ---------------------------------------------------------------- deterministic order
+# Rewrite rules are applied greedily, so the order in which cubes and literals are visited can change the
+# result.  Python sets iterate in hash order (PYTHONHASHSEED), so every visit goes through these keys.
+# _SALT = 0 is the canonical order; other salts give other (still deterministic) orders to try.
+_SALT = 0
+
+
+@functools.lru_cache(maxsize=None)
+def _lkey_salted(salt, L):
+    r = repr(L)
+    if not salt:
+        return r
+    return hashlib.md5(f"{salt}:{r}".encode()).hexdigest() + r
+
+
+def _lkey(L):
+    return _lkey_salted(_SALT, L)
+
+
+def _lits(c):
+    return sorted(c, key=_lkey)
+
+
+@functools.lru_cache(maxsize=1 << 20)
+def _ckey_salted(salt, c):
+    return tuple(sorted(_lkey_salted(salt, L) for L in c))
+
+
+def _ckey(c):
+    return _ckey_salted(_SALT, c)
+
+
+def _items(p):
+    return sorted(p.items(), key=lambda kv: _ckey(kv[0]))
 
 # ---------------------------------------------------------------- literals
 # ("ge", x, c): x >= c      ("lt", x, c): x < c
@@ -85,7 +123,14 @@ class Algebra:
 
     # ---------------------------------------------------- cube normal form
     def norm(self, lits) -> Optional[frozenset]:
-        """Canonical cube, or None if it is contradictory."""
+        """Canonical cube, or None if it is contradictory (cached)."""
+        key = lits if isinstance(lits, frozenset) else frozenset(lits)
+        cache = self.__dict__.setdefault("_norm_cache", {})
+        if key not in cache:
+            cache[key] = self._norm(key)
+        return cache[key]
+
+    def _norm(self, lits) -> Optional[frozenset]:
         lo, hi = {}, {}   # int var -> tightest x >= lo, x < hi
         bools, eqs, nes, ors = {}, {}, defaultdict(set), set()
         lits = set(lits)
@@ -267,7 +312,7 @@ class Algebra:
                 if not isinstance(t, IntT):
                     continue
                 groups = defaultdict(list)
-                for cube, v in p.items():
+                for cube, v in _items(p):
                     rest = frozenset(L for L in cube if not (is_threshold(L) and L[1] == x))
                     a = next((L[2] for L in cube if L[0] == "ge" and L[1] == x), t.lo)
                     b = next((L[2] for L in cube if L[0] == "lt" and L[1] == x), t.hi + 1)
@@ -321,10 +366,10 @@ class Algebra:
 
     def _merge_pairs(self, p):
         """X*L + X*!L -> X ;  a*X - a*X*L -> a*X*!L  (atomic, non-threshold L; thresholds use intervals)."""
-        for cube, v in list(p.items()):
+        for cube, v in _items(p):
             if cube not in p:
                 continue
-            for L in cube:
+            for L in _lits(cube):
                 if L[0] == "or":
                     continue
                 base = cube - {L}
@@ -342,11 +387,11 @@ class Algebra:
                         p[new] = p.get(new, 0) - v
                     return {k: w for k, w in p.items() if w}
         # a*C1 - a*C2 with C2 = C1 & L (after normal form, so implied literals may be gone) -> a*C1 & !L
-        for c2, v in list(p.items()):
-            for c1, w in p.items():
+        for c2, v in _items(p):
+            for c1, w in _items(p):
                 if w != -v or c1 == c2 or len(c1) > len(c2) + 1:
                     continue
-                for L in c2:
+                for L in _lits(c2):
                     if L[0] == "or" or L in c1:
                         continue
                     if self.norm(set(c1) | {L}) == c2:
@@ -370,7 +415,7 @@ class Algebra:
     def _fold_shift(self, p):
         """X*[g<=x<a] + X*B*[a<=x<b] -> X*[g<=x < a + (b-a)*B]
            X*[b<=x<u] + X*B*[a<=x<b] -> X*[x >= b - (b-a)*B, x<u]"""
-        items = list(p.items())
+        items = _items(p)
         for x, t in self.types.items():
             if not isinstance(t, IntT):
                 continue
@@ -418,9 +463,9 @@ class Algebra:
     def _fold_or(self, p):
         """X*A + X*!A*B -> X*(A or B)  and  X*A + X*B - X*A*B -> X*(A or B);
         A and B atomic, not both int thresholds."""
-        for cube, v in list(p.items()):   # inclusion-exclusion form
-            for A in cube:
-                for B in cube:
+        for cube, v in _items(p):   # inclusion-exclusion form
+            for A in _lits(cube):
+                for B in _lits(cube):
                     if A >= B or A[0] in ("or", "sh") or B[0] in ("or", "sh") or (thr_like(A) and thr_like(B)):
                         continue
                     X = cube - {A, B}
@@ -432,13 +477,13 @@ class Algebra:
                     del q[cube], q[ca], q[cb]
                     q[new] = q.get(new, 0) - v
                     return {k: x for k, x in q.items() if x}
-        for cube, v in list(p.items()):
-            for A in cube:
+        for cube, v in _items(p):
+            for A in _lits(cube):
                 if A[0] == "or":
                     continue
                 X = cube - {A}
                 nA = neg(A)
-                for other, w in p.items():
+                for other, w in _items(p):
                     if w != v or other == cube or nA not in other:
                         continue
                     extra = other - X - {nA}
@@ -482,29 +527,41 @@ def rewrite(alg: Algebra, p, sides: dict, positive: bool):
             if side == "lt" and lo is not None:
                 return [(rest, 1), (rest | {neg(lo)}, -1)]
         if positive:
-            for L in cube:
+            for L in _lits(cube):
                 if (L[0] == "b" and not L[2]) or L[0] == "ne":
                     rest = cube - {L}
                     return [(rest, 1), (rest | {neg(L)}, -1)]
         return None
 
+    # work list: only cubes that were just created are examined again (deterministic order)
+    from collections import deque
     out = dict(p)
-    for _ in range(10000):
-        for cube, v in out.items():
-            parts = step(cube)
-            if parts:
-                break
-        else:
-            return out
-        del out[cube]
+    queue = deque(c for c, _ in _items(out))
+    steps = 0
+    while queue:
+        cube = queue.popleft()
+        if cube not in out:
+            continue
+        parts = step(cube)
+        if not parts:
+            continue
+        steps += 1
+        if steps > 200000:
+            raise CompileError("optimizer: rewriting did not settle")
+        v = out.pop(cube)
         for c, k in parts:
             c = alg.norm(c)
-            if c is not None:
-                out[c] = out.get(c, 0) + k * v
-        out = {k: w for k, w in out.items() if w}
+            if c is None:
+                continue
+            w = out.get(c, 0) + k * v
+            if w:
+                out[c] = w
+                queue.append(c)
+            else:
+                out.pop(c, None)
         if len(out) > MAX_TERMS:
             raise CompileError("optimizer: too many terms (expression blow-up)")
-    raise CompileError("optimizer: rewriting did not settle")
+    return out
 
 
 def _range(L):
@@ -650,18 +707,20 @@ def _union_cost(polys):
 
 
 def one_hot_rest(polys, groups):
-    """In each one-hot group, write one member as 1 - (sum of the others) if that needs fewer cubes."""
+    """In each one-hot group, write one member as 1 - (sum of the others) if that needs fewer cubes.
+    The member to rewrite is the one owning the most cubes no other unit uses."""
+    from collections import Counter
     polys = list(polys)
     for g in groups:
-        best = (_union_cost(polys), None)
-        for m in g:
-            trial = list(polys)
-            trial[m] = _one_minus_rest(polys, g, m)
-            c = _union_cost(trial)
-            if c < best[0]:
-                best = (c, trial)
-        if best[1] is not None:
-            polys = best[1]
+        counts = Counter(k for q in polys for k in q if k)
+        excl = {m: sum(1 for k in polys[m] if k and counts[k] == 1) for m in g}
+        m = max(g, key=lambda i: excl[i])
+        if excl[m] == 0:
+            continue
+        trial = list(polys)
+        trial[m] = _one_minus_rest(polys, g, m)
+        if _union_cost(trial) < _union_cost(polys):
+            polys = trial
     return polys
 
 
@@ -750,7 +809,7 @@ class Tests:
 
     def group(self, lits):
         """One neuron ReLU(t) that is 0 exactly when all literals in the group hold."""
-        lits = list(lits)
+        lits = _lits(lits)
         comp = [L for L in lits if L[0] == "or"]
         thr = [L for L in lits if thr_like(L)]
         if len(comp) + len(thr) > 1:
@@ -1003,7 +1062,30 @@ def global_select(prog: Program, variant_polys, hint_polys, time_limit: float = 
     return out
 
 
-def compile_optimized(prog: Program, keep: int = 6, global_time: float = 0.0) -> Network:
+def compile_optimized(prog: Program, keep: int = 6, global_time: float = 0.0,
+                      orders: int = 4, order_budget: float = 3.0) -> Network:
+    """Deterministic.  The greedy rewrite rules depend on the visiting order, so when a build is quick
+    (< order_budget seconds) a few more fixed orders are tried and the smallest network wins."""
+    import time
+    global _SALT
+    best = None
+    for salt in range(orders):
+        _SALT = salt
+        try:
+            t0 = time.time()
+            net = _compile_once(prog, keep, global_time if salt == 0 else 0.0)
+            spent = time.time() - t0
+        finally:
+            _SALT = 0
+        key = (net.neuron_count(), net.param_count())
+        if best is None or key < best[0]:
+            best = (key, net)
+        if spent > order_budget:
+            break
+    return best[1]
+
+
+def _compile_once(prog: Program, keep: int = 6, global_time: float = 0.0) -> Network:
     """Try the rewriting variants; build the most promising ones and return the smallest network."""
     int_vars = [v.name for v in prog.inputs + prog.states if isinstance(v.type, IntT)]
     plans = []

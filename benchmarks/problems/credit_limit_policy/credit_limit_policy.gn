@@ -1,0 +1,20 @@
+ganglion credit_limit_policy
+
+input identity_ok : bool
+input source : {verified, self_report, missing}
+input income : {low, middle, high}
+input late_days : int[0..180]
+input debt_ratio : int[0..100]
+input requested : int[1..300]
+output decision : {deny, manual, approve}
+output limit_amount : int[0..300] = 0
+
+rule !identity_ok || late_days >= 30         -> decision = deny
+rule source != verified || late_days > 0    -> decision = manual
+rule debt_ratio >= 65                        -> decision = deny
+rule (debt_ratio >= 50 || income == low) && requested <= 100 -> decision = approve, limit_amount = 100
+rule debt_ratio >= 50 || income == low      -> decision = manual
+rule requested <= 100                        -> decision = approve, limit_amount = 100
+rule requested <= 200                        -> decision = approve, limit_amount = 200
+rule income == high && debt_ratio < 35      -> decision = approve, limit_amount = 300
+else                                         -> decision = manual

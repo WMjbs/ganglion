@@ -1,0 +1,11 @@
+// NEEDS: int-state, arith
+// ganglion pin_attempt_lock
+// input event : {idle, valid_pin, invalid_pin, admin_reset}
+// state failures : int[0..3] = 0
+// output open_now : bool
+// output locked : bool
+// rule event == admin_reset -> failures = 0, locked = false
+// rule failures == 3 -> locked = true
+// rule event == invalid_pin && failures == 2 -> failures = 3, locked = true
+// rule event == invalid_pin -> failures = failures + 1
+// rule event == valid_pin -> failures = 0, open_now = true
