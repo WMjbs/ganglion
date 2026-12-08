@@ -1,0 +1,23 @@
+{
+ "format": "ganglion-net/0.1",
+ "author": "Claude (backend B, hand-designed)",
+ "idea": "x = temp - 3*heat + 50*(1-power): 난방 중이면 기준이 18->21로 올라가고, 전원이 꺼지면 모든 조건이 거짓. heat_on = [x <= 17], cool_on = [temp + 50*power - 50 >= 27]. 나머지는 none/idle.",
+ "inputs": ["temp", "power", "mode=idle", "mode=heat", "mode=cool"],
+ "outputs": ["action=none", "action=heat_on", "action=cool_on", "mode=idle'", "mode=heat'", "mode=cool'"],
+ "layers": [
+  {"relu": true,
+   "W": [[-1, 50, 0, 3, 0],
+         [-1, 50, 0, 3, 0],
+         [ 1, 50, 0, 0, 0],
+         [ 1, 50, 0, 0, 0]],
+   "b": [-32, -33, -76, -77]},
+  {"relu": false,
+   "W": [[-1, 1,-1, 1],
+         [ 1,-1, 0, 0],
+         [ 0, 0, 1,-1],
+         [-1, 1,-1, 1],
+         [ 1,-1, 0, 0],
+         [ 0, 0, 1,-1]],
+   "b": [1, 0, 0, 1, 0, 0]}
+ ]
+}

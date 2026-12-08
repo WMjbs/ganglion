@@ -1,0 +1,20 @@
+[project]
+name = "ganglion"
+version = "0.1.0"
+description = "Turn rule programs into exact, verified integer ReLU networks"
+requires-python = ">=3.10"
+license = {text = "MIT"}
+dependencies = ["numpy>=1.24"]
+
+[project.optional-dependencies]
+shrink = ["ortools>=9.10"]  # exact size search (CP-SAT)
+
+[project.scripts]
+ganglion = "ganglion.cli:main"
+
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+packages = ["ganglion"]

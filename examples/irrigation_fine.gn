@@ -1,0 +1,19 @@
+// 정밀 물주기: irrigation.gn과 같은 논리, 입력 범위만 크다 (약 4억 가지 경우).
+// 전수 확인은 불가능 -> 기호적 검증(CP-SAT)으로 증명한다.
+//   습도는 0.1% 단위, 시간은 분 단위(600 = 10:00, 1020 = 17:00), 더운 낮(25도 이상)에만 보류.
+ganglion irrigation_fine
+
+input  moisture : int[0..1000]   // 0.1% 단위
+input  rain     : bool
+input  minute   : int[0..1439]   // 하루 중 분
+input  temp     : int[-20..50]   // 기온 (도)
+state  watering : bool = false
+output valve    : {off, low, high}
+
+rule rain                                          -> valve = off,  watering = false
+rule moisture < 150                                -> valve = high, watering = true    // 긴급
+rule minute >= 600 && minute < 1020 && temp >= 25  -> valve = off                      // 더운 낮: 보류
+rule moisture < 300                                -> valve = high, watering = true
+rule moisture < 500                                -> valve = low,  watering = true
+rule watering && moisture < 600                    -> valve = low
+else                                               -> valve = off,  watering = false

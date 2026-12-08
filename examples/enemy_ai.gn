@@ -1,0 +1,19 @@
+// 자연어 문제 (사람이 준 설명):
+//   "게임 적 AI: 적이 보이면 쫓아가고, 거리 2 이내면 공격.
+//    체력이 30 이하로 떨어지면 도망가고, 일단 도망가기 시작하면
+//    체력이 60까지 회복될 때까지 계속 도망. 아무것도 없으면 순찰."
+//
+// AI(Claude)가 옮긴 규칙:
+ganglion enemy_ai
+
+input  visible  : bool
+input  distance : int[0..20]
+input  hp       : int[0..100]
+state  mode     : {patrol, chase, flee} = patrol
+output action   : {patrol, chase, attack, flee}
+
+rule hp <= 30                       -> mode = flee,  action = flee
+rule mode == flee && hp < 60        -> action = flee              // 회복될 때까지 계속 도망
+rule visible && distance <= 2       -> mode = chase, action = attack
+rule visible                        -> mode = chase, action = chase
+else                                -> mode = patrol, action = patrol

@@ -1,0 +1,28 @@
+{
+ "format": "ganglion-net/0.1",
+ "author": "Claude (backend B, hand-designed, v2)",
+ "idea": "억제 뉴런 요령: 정수 뉴런 a가 '0인가?'를 2층에서 ReLU(... - a)로 검사하면 계단 하나에 뉴런 1개로 충분. 1층: a = ReLU(31 - hp + 29*flee) (0이면 도망 아님), v = ReLU(visible), d = ReLU(distance - 2) (0이면 가까움). 2층: Z = ReLU(1 - a) = 도망 아님, V = ReLU(v - a) = 보임 AND 도망 아님, G = ReLU(v - a - d) = V AND 가까움. 출력: 도망 = 1 - Z, 추격 = V - G, 공격 = G, 순찰 = Z - V. (v1: 2층 9개 -> v2: 6개)",
+ "inputs": ["visible", "distance", "hp", "mode=patrol", "mode=chase", "mode=flee"],
+ "outputs": ["action=patrol", "action=chase", "action=attack", "action=flee", "mode=patrol'", "mode=chase'", "mode=flee'"],
+ "layers": [
+  {"relu": true,
+   "W": [[0, 0,-1, 0, 0, 29],
+         [1, 0, 0, 0, 0,  0],
+         [0, 1, 0, 0, 0,  0]],
+   "b": [31, 0, -2]},
+  {"relu": true,
+   "W": [[-1, 0, 0],
+         [-1, 1, 0],
+         [-1, 1,-1]],
+   "b": [1, 0, 0]},
+  {"relu": false,
+   "W": [[ 1,-1, 0],
+         [ 0, 1,-1],
+         [ 0, 0, 1],
+         [-1, 0, 0],
+         [ 1,-1, 0],
+         [ 0, 1, 0],
+         [-1, 0, 0]],
+   "b": [0, 0, 0, 1, 0, 0, 1]}
+ ]
+}

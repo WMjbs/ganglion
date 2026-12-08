@@ -1,0 +1,23 @@
+// 자연어 문제:
+//   "정원 물주기 컨트롤러: 비가 오면 물을 끈다. 토양 습도가 30 미만이면 강하게, 30~49면 약하게 준다.
+//    낮(10~16시)에는 증발이 심해서 물을 주지 않는다 (단, 습도 15 미만 긴급 상황은 예외).
+//    물주기를 시작하면 습도 60이 될 때까지 계속 준다."
+//
+// AI(Claude)가 옮긴 규칙. 해석상 결정한 것:
+//   - 낮에 물주기를 멈춰도 '물주는 중' 상태는 유지한다 (16시 이후 이어서 준다).
+//   - 비가 오면 '물주는 중' 상태도 끝낸다.
+ganglion irrigation
+
+input  moisture : int[0..100]   // 토양 습도 (%)
+input  rain     : bool
+input  hour     : int[0..23]
+state  watering : bool = false
+output valve    : {off, low, high}
+
+rule rain                         -> valve = off,  watering = false
+rule moisture < 15                -> valve = high, watering = true    // 긴급: 낮에도 준다
+rule hour >= 10 && hour <= 16     -> valve = off                      // 낮: 보류 (상태 유지)
+rule moisture < 30                -> valve = high, watering = true
+rule moisture < 50                -> valve = low,  watering = true
+rule watering && moisture < 60    -> valve = low                      // 시작했으면 60까지
+else                              -> valve = off,  watering = false

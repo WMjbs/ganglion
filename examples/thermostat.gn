@@ -1,0 +1,13 @@
+// 3단계: 정수 비교 + 상태 + 히스테리시스
+ganglion thermostat
+
+input  temp   : int[0..50]
+input  power  : bool
+state  mode   : {idle, heat, cool} = idle
+output action : {none, heat_on, cool_on}
+
+rule !power                     -> action = none,    mode = idle
+rule temp < 18                  -> action = heat_on, mode = heat
+rule temp > 26                  -> action = cool_on, mode = cool
+rule mode == heat && temp < 21  -> action = heat_on
+else                            -> action = none,    mode = idle

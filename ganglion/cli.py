@@ -1,0 +1,405 @@
+"""Command line: python -m ganglion {check,compile,verify,run} FILE.gn ..."""
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+
+import numpy as np
+
+from .ast import GangError
+from .codec import decode, encode, fmt_assign, parse_value
+from .compiler import CompileError, compile_program
+from .interp import initial_state, step
+from .network import Network
+from .optimize import compile_best
+from .parser import parse_file
+from .verify import DEFAULT_LIMIT, verify
+
+
+def _compile(args, prog) -> Network:
+    if getattr(args, "plain", False):
+        return compile_program(prog)
+    return compile_best(prog, search=getattr(args, "search", 0.0) or 0.0)
+
+
+def _load_net(args, prog) -> Network:
+    return Network.load(args.net) if getattr(args, "net", None) else _compile(args, prog)
+
+
+def cmd_check(args) -> int:
+    prog = parse_file(args.file)
+    print(f"ok: ganglion {prog.name} - {len(prog.inputs)} inputs, {len(prog.states)} states, "
+          f"{len(prog.outputs)} outputs, {len(prog.rules)} rules")
+    return 0
+
+
+def cmd_compile(args) -> int:
+    prog = parse_file(args.file)
+    net = _compile(args, prog)
+    print(net.summary())
+    if args.output:
+        net.save(args.output)
+        print(f"saved to {args.output}")
+    return 0
+
+
+def _use_symbolic(args, prog) -> bool:
+    if args.symbolic:
+        return True
+    from .symbolic import _space
+    if _space(prog) <= args.limit:
+        return False
+    try:  # too many cases to enumerate: prove symbolically if the solver is installed
+        import ortools  # noqa: F401
+        return True
+    except ImportError:
+        return False
+
+
+def _print_example(ce) -> None:
+    print(f"  inputs[{fmt_assign(ce.inputs)}] state[{fmt_assign(ce.state)}]")
+    print(f"    expected: {fmt_assign(ce.expected[0])} | next {fmt_assign(ce.expected[1])}")
+    got = ce.got if isinstance(ce.got, str) else f"{fmt_assign(ce.got[0])} | next {fmt_assign(ce.got[1])}"
+    print(f"    network : {got}")
+
+
+def _ce_json(ce) -> dict:
+    return {"inputs": ce.inputs, "state": ce.state,
+            "expected": {"outputs": ce.expected[0], "next_state": ce.expected[1]},
+            "got": ce.got if isinstance(ce.got, str) else {"outputs": ce.got[0], "next_state": ce.got[1]}}
+
+
+def cmd_verify(args) -> int:
+    prog = parse_file(args.file)
+    net = _load_net(args, prog)
+    if _use_symbolic(args, prog):
+        from .symbolic import symbolic_verify
+        sr = symbolic_verify(prog, net, time_limit=args.time_limit)
+        if args.json:
+            print(json.dumps({
+                "ok": sr.ok, "method": "symbolic", "status": sr.status, "space": sr.space,
+                "seconds": round(sr.seconds, 2), "hidden_sizes": net.hidden_sizes(),
+                "neurons": net.neuron_count(), "params": net.param_count(),
+                "counterexamples": [_ce_json(sr.example)] if sr.example else [],
+            }, ensure_ascii=False, indent=1))
+            return 0 if sr.ok else 1
+        print(net.summary())
+        print(sr.summary())
+        if sr.example:
+            _print_example(sr.example)
+        return 0 if sr.ok else 1
+    rep = verify(prog, net, limit=args.limit)
+    if args.json:  # machine-readable feedback for an AI in the loop
+        print(json.dumps({
+            "ok": rep.ok, "exhaustive": rep.exhaustive, "space": rep.space, "checked": rep.checked,
+            "failures": rep.failures, "hidden_sizes": net.hidden_sizes(),
+            "neurons": net.neuron_count(), "params": net.param_count(),
+            "counterexamples": [
+                {"inputs": ce.inputs, "state": ce.state,
+                 "expected": {"outputs": ce.expected[0], "next_state": ce.expected[1]},
+                 "got": ce.got if isinstance(ce.got, str)
+                 else {"outputs": ce.got[0], "next_state": ce.got[1]}}
+                for ce in rep.examples
+            ],
+        }, ensure_ascii=False, indent=1))
+        return 0 if rep.ok else 1
+    print(net.summary())
+    print(rep.summary())
+    for ce in rep.examples:
+        print(f"  inputs[{fmt_assign(ce.inputs)}] state[{fmt_assign(ce.state)}]")
+        print(f"    expected: {fmt_assign(ce.expected[0])} | next {fmt_assign(ce.expected[1])}")
+        got = ce.got if isinstance(ce.got, str) else f"{fmt_assign(ce.got[0])} | next {fmt_assign(ce.got[1])}"
+        print(f"    network : {got}")
+    return 0 if rep.ok else 1
+
+
+def _parse_step(prog, text: str) -> dict:
+    vals = {v.name: v.default for v in prog.inputs}
+    for part in filter(None, (p.strip() for p in text.split(","))):
+        if "=" not in part:
+            raise ValueError(f"expected name=value, got {part!r}")
+        name, raw = (s.strip() for s in part.split("=", 1))
+        var = next((v for v in prog.inputs if v.name == name), None)
+        if var is None:
+            raise ValueError(f"{name} is not an input")
+        vals[name] = parse_value(var.type, raw)
+    return vals
+
+
+def cmd_run(args) -> int:
+    prog = parse_file(args.file)
+    net = _load_net(args, prog)
+    steps = [_parse_step(prog, s) for s in (args.steps or [""])]
+    state = initial_state(prog)
+    all_ok = True
+    for i, inputs in enumerate(steps, 1):
+        exp_out, exp_next = step(prog, inputs, state)
+        y = net.forward(np.array(encode(prog, inputs, state), dtype=np.int64))
+        try:
+            got = decode(prog, y)
+        except Exception as e:  # noqa: BLE001 - report any decode failure
+            got = None
+            err = str(e)
+        ok = got == (exp_out, exp_next)
+        all_ok &= ok
+        print(f"step {i}: in[{fmt_assign(inputs)}] state[{fmt_assign(state)}]")
+        print(f"   -> out[{fmt_assign(exp_out)}] next[{fmt_assign(exp_next)}]  "
+              f"network {'agrees' if ok else 'DISAGREES: ' + (err if got is None else str(got))}")
+        state = exp_next
+    return 0 if all_ok else 1
+
+
+def _size_key(net: Network):
+    return (net.neuron_count(), len(net.hidden_sizes()), net.param_count())
+
+
+def cmd_shrink(args) -> int:
+    from .shrink import all_cases, pool_search, pool_search2, prune, search
+
+    prog = parse_file(args.file)
+    cs = all_cases(prog, limit=args.limit)
+    if not cs.exhaustive:
+        print("warning: too many cases to check them all; results are TESTED ONLY, not verified")
+    ladder = []
+
+    def record(stage, net):
+        ladder.append((stage, net))
+        print(f"[{stage}] {net.summary()}")
+
+    def pruned(stage, net):
+        log = []
+        p = prune(prog, net, cs, log)
+        print(f"  prune: {len(log)} changes" + "".join(f"\n    - {m}" for m in log[:args.show]) +
+              (f"\n    ... {len(log) - args.show} more" if len(log) > args.show else ""))
+        record(stage + " + prune", p)
+
+    from .bounds import LineBound, depth_advice, one_layer_lower_bound, output_rank
+
+    adv, lb, rk = depth_advice(prog), one_layer_lower_bound(prog), output_rank(prog, limit=args.limit)
+    if rk > lb.neurons:
+        lb = LineBound(rk, "", None)
+    print("plan (before any search)")
+    print(f"  depth advice: {adv.hidden_layers} hidden layer(s) - {adv.reason}")
+    print(f"  proven: the last hidden layer needs >= {rk} neurons at any depth (output rank)")
+    if lb.neurons and lb.var:
+        print(f"  proven: any 1-hidden-layer network needs >= {lb.neurons} neurons "
+              f"(kink count along {lb.var} with {fmt_assign(lb.fixed)})")
+    else:
+        print("  no integer input with range >= 3: kink bound gives nothing here")
+
+    def optimal(net):
+        return lb.neurons and len(net.hidden_sizes()) == 1 and net.neuron_count() <= lb.neurons
+
+    print("stage 1: safe passes")
+    A = compile_program(prog)
+    record("compiler", A)
+    pruned("compiler", A)
+    try:
+        from .optimize import compile_optimized
+        O = compile_optimized(prog)
+        record("optimizing compiler", O)
+        pruned("optimizing compiler", O)
+    except CompileError as e:
+        print(f"[optimizing compiler] skipped: {e}")
+    for path in args.net or []:
+        net = Network.load(path)
+        rep = verify(prog, net, limit=args.limit)
+        if not rep.ok:
+            print(f"[AI {path}] {rep.summary()} - skipped")
+            continue
+        record(f"AI {path}", net)
+        pruned(f"AI {path}", net)
+
+    best = min((n for _, n in ladder), key=_size_key)
+    proofs, exact_proofs = [], []
+    if optimal(best):
+        print(f"  {best.neuron_count()} neurons meets the proven lower bound: optimal for 1 hidden layer, "
+              f"skipping search")
+
+    # stage 2a: small domains - enumerate every first-layer neuron (any real output weights)
+    d = cs.X.shape[1]
+    if (not args.no_search and not optimal(best) and cs.exhaustive and len(cs.X) <= 5000 and d <= 8):
+        from .bounds import exact_check
+
+        top = best.neuron_count() - (1 if len(best.hidden_sizes()) == 1 else 0)
+        ns = [n for n in range(max(1, lb.neurons), top + 1) if n <= rk + 1]  # supported: <= 1 spare dim
+        Ms = [M for M in (1, 2, 3) if (2 * M + 1) ** d <= 400_000]
+        if ns and Ms:
+            print(f"stage 2a: exhaustive check (small domain), n in {ns}, |W1| <= {Ms[-1]}, any real output weights")
+            found = False
+            for n in ns:
+                for M in Ms:
+                    status, net = exact_check(prog, n, M, log=lambda *_: None)
+                    if status == "impossible":
+                        print(f"  n={n}, |W1| <= {M}: impossible")
+                        if M == Ms[-1]:
+                            exact_proofs.append((n, M))
+                        continue
+                    if net is not None and verify(prog, net, limit=args.limit).ok:
+                        print(f"  n={n}, |W1| <= {M}: found")
+                        record("exhaustive check", net)
+                        found = True
+                        break
+                    print(f"  n={n}, |W1| <= {M}: exists but needs fractional output weights")
+                if found:
+                    break
+            best = min((n for _, n in ladder), key=_size_key)
+
+    if not args.no_search and not optimal(best):
+        one_layer = len(best.hidden_sizes()) == 1
+        top = min(args.max_neurons, best.neuron_count() - (1 if one_layer else 0))
+        start = max(1, lb.neurons)
+        w2 = args.max_out_weight
+        print(f"stage 2: exact search, 1 hidden layer, n = {start}..{top}, |W1| <= {args.max_weight}, |W2| <= {w2}")
+        res = search(prog, cs, top, max_weight=args.max_weight, time_limit=args.time_limit, start=start, w2=w2)
+        proofs = [(st.neurons, st.proven_M) for st in res.steps if st.proven_M]
+        if res.net is not None:
+            record("exact search", res.net)
+        best = min((n for _, n in ladder), key=_size_key)
+
+    if not args.no_pool and not optimal(best):
+        print(f"stage 3: AI-seeded pool search (seeds: first layers of {len(ladder)} candidates)")
+        net = pool_search(prog, cs, [n for _, n in ladder], rounds=args.pool_rounds,
+                          time_limit=args.time_limit, beat=best.neuron_count(), w2=args.max_out_weight)
+        if net is not None:
+            record("pool search", net)
+        best = min((n for _, n in ladder), key=_size_key)
+
+    if adv.hidden_layers >= 2 and not args.no_pool:
+        print(f"stage 4: two-layer pool search (depth advice: {adv.hidden_layers}), beat {best.neuron_count()}")
+        net = pool_search2(prog, cs, [n for _, n in ladder], beat=best.neuron_count(),
+                           time_limit=max(args.time_limit, 300), call_limit=max(args.time_limit, 120),
+                           w2=args.max_out_weight)
+        if net is not None:
+            record("two-layer pool search", net)
+        best = min((n for _, n in ladder), key=_size_key)
+
+    rep = verify(prog, best, limit=args.limit)
+    if not rep.exhaustive:  # too many cases to enumerate: prove symbolically if possible
+        try:
+            from .symbolic import symbolic_verify
+            rep = symbolic_verify(prog, best)
+        except ImportError:
+            pass
+    print("\nresult")
+    print(f"  smallest: {best.summary()}")
+    print(f"  {rep.summary()}")
+    if optimal(best):
+        print(f"  OPTIMAL among 1-hidden-layer networks: proven lower bound {lb.neurons} is reached")
+    for n, M in exact_proofs:
+        print(f"  proof: no 1-hidden-layer network with {n} neurons, |W1| <= {M}, any biases, ANY real output weights")
+    for n, M in proofs:
+        print(f"  proof: no 1-hidden-layer network with {n} neurons, |W1| <= {M}, "
+              f"|W2| <= {args.max_out_weight} (any biases)")
+    if args.output:
+        best.save(args.output)
+        print(f"  saved to {args.output}")
+    return 0 if rep.ok else 1
+
+
+def cmd_plan(args) -> int:
+    from .bounds import depth_advice, one_layer_lower_bound, output_rank
+
+    prog = parse_file(args.file)
+    adv, lb, rk = depth_advice(prog), one_layer_lower_bound(prog), output_rank(prog)
+    net, best = compile_program(prog), compile_best(prog)
+    print(f"depth advice : {adv.hidden_layers} hidden layer(s) - {adv.reason}")
+    print(f"lower bound  : last hidden layer needs >= {rk} neurons, any depth (affine rank of the output table)")
+    print(f"lower bound  : 1 hidden layer needs >= {max(lb.neurons, rk)} neurons (proven)"
+          + (f" - kink count along {lb.var} with {fmt_assign(lb.fixed)}" if lb.neurons > rk else
+             " - output rank"))
+    print(f"upper bound  : compiler gives {best.neuron_count()} neurons {best.hidden_sizes()} "
+          f"(plain compiler: {net.neuron_count()} in {len(net.hidden_sizes())} hidden layers)")
+    return 0
+
+
+def cmd_prove(args) -> int:
+    from .bounds import exact_check
+
+    prog = parse_file(args.file)
+    status, net = exact_check(prog, args.neurons, args.max_weight)
+    if status == "impossible":
+        print(f"PROVEN: no 1-hidden-layer network with {args.neurons} neurons, integer |W1| <= {args.max_weight}, "
+              f"any biases, any real output weights")
+        return 0
+    if net is None:
+        print(f"a {args.neurons}-neuron network exists (|W1| <= {args.max_weight}) but needs fractional output weights")
+        return 0
+    rep = verify(prog, net, limit=args.limit)
+    print(f"FOUND: {net.summary()}")
+    print(f"  {rep.summary()}")
+    if args.output:
+        net.save(args.output)
+        print(f"  saved to {args.output}")
+    return 0 if rep.ok else 1
+
+
+def main(argv=None) -> int:
+    p = argparse.ArgumentParser(prog="ganglion", description="Compile rule programs into exact ReLU networks.")
+    sub = p.add_subparsers(dest="cmd", required=True)
+
+    s = sub.add_parser("check", help="parse and type-check a .gn file")
+    s.add_argument("file")
+    s.set_defaults(fn=cmd_check)
+
+    s = sub.add_parser("compile", help="compile to a network and print its size")
+    s.add_argument("file")
+    s.add_argument("-o", "--output", help="save network as JSON")
+    s.add_argument("--search", type=float, default=0.0, metavar="SECONDS",
+                   help="also run the global cube selection (CP-SAT on input cells) for this long")
+    s.add_argument("--plain", action="store_true", help="use the plain compiler (no optimizing rules)")
+    s.set_defaults(fn=cmd_compile)
+
+    s = sub.add_parser("verify", help="check the network against the rules on every case")
+    s.add_argument("file")
+    s.add_argument("--net", help="network JSON to verify (default: compile the file)")
+    s.add_argument("--plain", action="store_true", help="use the plain compiler (no optimizing rules)")
+    s.add_argument("--limit", type=int, default=DEFAULT_LIMIT, help="max cases for exhaustive checking")
+    s.add_argument("--json", action="store_true", help="print the report as JSON")
+    s.add_argument("--symbolic", action="store_true",
+                   help="prove with CP-SAT instead of enumerating (automatic when cases exceed --limit)")
+    s.add_argument("--time-limit", type=float, default=300.0, help="seconds for the symbolic proof")
+    s.set_defaults(fn=cmd_verify)
+
+    s = sub.add_parser("run", help="run steps through rules and network side by side")
+    s.add_argument("file")
+    s.add_argument("steps", nargs="*", help='one argument per step, e.g. "tick=true,pedestrian=false"')
+    s.add_argument("--net", help="network JSON (default: compile the file)")
+    s.add_argument("--plain", action="store_true", help="use the plain compiler (no optimizing rules)")
+    s.set_defaults(fn=cmd_run)
+
+    s = sub.add_parser("plan", help="depth advice and proven neuron bounds, before any search")
+    s.add_argument("file")
+    s.set_defaults(fn=cmd_plan)
+
+    s = sub.add_parser("prove", help="exact yes/no: n neurons in 1 hidden layer with |W1| <= M (small domains)")
+    s.add_argument("file")
+    s.add_argument("--neurons", type=int, required=True)
+    s.add_argument("--max-weight", type=int, default=2)
+    s.add_argument("-o", "--output")
+    s.add_argument("--limit", type=int, default=DEFAULT_LIMIT)
+    s.set_defaults(fn=cmd_prove)
+
+    s = sub.add_parser("shrink", help="find a smaller network: safe passes, then exact search")
+    s.add_argument("file")
+    s.add_argument("--net", action="append", help="AI-proposed network JSON to start from (repeatable)")
+    s.add_argument("-o", "--output", help="save the smallest network as JSON")
+    s.add_argument("--max-neurons", type=int, default=12, help="largest hidden size to search")
+    s.add_argument("--max-weight", type=int, default=100, help="bound on |first-layer weight|")
+    s.add_argument("--max-out-weight", type=int, default=2,
+                   help="bound on |output-layer weight| in the searches (1 = only -1/0/1; larger is slower)")
+    s.add_argument("--time-limit", type=float, default=120.0, help="seconds per hidden size")
+    s.add_argument("--no-search", action="store_true", help="skip the exact search (stage 2)")
+    s.add_argument("--no-pool", action="store_true", help="skip the AI-seeded pool search (stage 3)")
+    s.add_argument("--pool-rounds", type=int, default=4, help="re-seeding rounds for the pool search")
+    s.add_argument("--limit", type=int, default=DEFAULT_LIMIT, help="max cases for exhaustive checking")
+    s.add_argument("--show", type=int, default=5, help="prune log lines to show")
+    s.set_defaults(fn=cmd_shrink)
+
+    args = p.parse_args(argv)
+    try:
+        return args.fn(args)
+    except (GangError, CompileError, ValueError, OSError) as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 2

@@ -1,0 +1,21 @@
+{
+ "format": "ganglion-net/0.1",
+ "author": "exhaustive span check (all |W1| <= 2 neurons) + Claude reading the result",
+ "idea": "상태는 one-hot이라 상태 가중치 -2는 편향처럼 작동. n1 = ReLU(1-2e) = 긴급 아님. n2 = 초록 유지(초록, tick/보행자/긴급 없음). n3 = 빨강에서 tick -> 초록. n4 = 0/1이 아닌 뉴런: 빨강이면 1+tick, 노랑이면서 tick이면 1 (긴급이면 0). walk = n4 - 2*n3 (값 2를 뺄셈으로 지움), 빨강' = walk + 긴급 = n4 - 2*n3 + 1 - n1, 초록' = n2 + n3, 노랑' = 나머지 = n1 - n2 + n3 - n4. 출력 가중치가 -2라서 {-1,0,1} 탐색으로는 못 찾았음.",
+ "inputs": ["tick", "pedestrian", "emergency", "light=red", "light=green", "light=yellow"],
+ "outputs": ["walk", "light=red'", "light=green'", "light=yellow'"],
+ "layers": [
+  {"relu": true,
+   "W": [[ 0, 0,-2,-2,-2,-2],
+         [-2,-2,-2,-2,-1,-2],
+         [ 1, 0,-2,-1,-2,-2],
+         [ 1, 0,-2, 0,-2,-1]],
+   "b": [3, 2, 1, 1]},
+  {"relu": false,
+   "W": [[ 0, 0,-2, 1],
+         [-1, 0,-2, 1],
+         [ 0, 1, 1, 0],
+         [ 1,-1, 1,-1]],
+   "b": [0, 1, 0, 0]}
+ ]
+}

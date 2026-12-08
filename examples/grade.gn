@@ -1,0 +1,13 @@
+// 1단계: 상태 없는 조건문 체인 (if / else if)
+ganglion grade
+
+input  score  : int[0..100]
+input  absent : bool
+output grade  : {F, D, C, B, A}
+
+rule absent       -> grade = F
+rule score >= 90  -> grade = A
+rule score >= 80  -> grade = B
+rule score >= 70  -> grade = C
+rule score >= 60  -> grade = D
+else              -> grade = F

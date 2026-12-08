@@ -1,0 +1,145 @@
+# Ganglion
+
+> *ganglion(신경절)* — 뇌를 거치지 않고 **신호 → 반사 동작**을 처리하는 작은 신경세포 뭉치.
+
+> **English summary** — *(the rest of this README and the docs are in Korean)*
+>
+> Ganglion turns rule logic ("if the score is ≥ 90 then A, …", "when the timer fires, switch the light") into a
+> small **integer-weight ReLU network that behaves exactly like the rules**: no training, no approximation.
+> An AI writes the rules (`.gn` language) and may hand-design weights; a compiler produces weights automatically;
+> a verifier **proves** the network equals the rules on every input (exhaustively, or symbolically with CP-SAT for
+> spaces of 10^8+ cases), and counterexamples go back to the AI.
+>
+> - **Exact by construction and by proof**: integer weights, exact arithmetic, one step checked for every
+>   (input, state) pair, so any number of steps is correct by induction.
+> - **Small networks**: an optimizing compiler applies rewrite rules that were first discovered by an AI (Claude)
+>   hand-designing networks, then generalized (inhibitor neurons, folding bool guards with large weights,
+>   moving thresholds like `soc < 95 − 15·[done]`, telescoping rule regions, "one-hot member = 1 − the others").
+>   Across 900 random rule programs it never produced a wrong network and used about 1/5 of the neurons of the plain compiler.
+> - **Lower bounds**: kink counting and output rank give proven minimum sizes; exhaustive search proves some sizes impossible.
+>
+> | example | plain compiler | optimizing compiler | Claude's hand design |
+> |---|---|---|---|
+> | grade | 13 | 8 | 8 |
+> | traffic_light | 30 | 5 | 8 (proven minimum found by search: 4) |
+> | thermostat | 37 | 4 | 4 |
+> | enemy_ai | 36 | 6 | 6 |
+> | irrigation | 37 | 11 | 12 |
+> | irrigation_fine (~4×10^8 cases, symbolic proof) | 39 | 12 | 13 |
+> | ev_charger (~1.5×10^6 cases) | 45 | 15 | 15 |
+>
+> The working loop is: *give a new problem → an AI beats the compiler by hand → turn the trick into a general
+> rewrite rule → the compiler catches up.* New problems, smaller hand designs and new rules are all welcome.
+> Quick start: `pip install numpy ortools`, then `python -m ganglion verify examples/ev_charger.gn`
+> and `python -m unittest discover -s tests`.
+
+**문제를 주면 AI가 신경망의 크기를 정하고 가중치를 만들어, 그 신경망이 원래 로직대로 동작하게 하는 프로젝트.**
+학습(gradient descent) 없이 가중치를 만들고, 결과가 원래 로직과 **정확히 같은지 검증**까지 한다.
+
+```
+문제 설명 ──[AI]──▶ 규칙(.gn) ──[컴파일러]──▶ 신경망 가중치 ──[검증기]──▶ ✅ / ❌ 반례
+                         ▲                                              │
+                         └──────────── 반례를 AI에게 돌려줌 ◀──────────────┘
+```
+
+대상: 조건문이 이어지는 로직, "신호가 오면 어떤 동작" 같은 상태 기계/제어 로직처럼 **정답이 분명한 문제**.
+
+## 사용법 (v0.1)
+```bash
+python -m ganglion check   examples/thermostat.gn            # 문법·타입 검사
+python -m ganglion compile examples/thermostat.gn -o net.json # 규칙 → 정수 가중치 신경망 (최적화 규칙 적용, --plain이면 기본 방식)
+python -m ganglion compile examples/ev_charger.gn --search 120 # + 전역 큐브 선택 (CP-SAT, 입력 셀 위에서 정확)
+python -m ganglion verify  examples/thermostat.gn            # 모든 경우에서 규칙과 같은지 검증
+python -m ganglion verify  examples/thermostat.gn --net net.json  # 외부(AI 등)가 만든 망 검증
+python -m ganglion verify  examples/irrigation_fine.gn --symbolic # 전수 확인 없이 CP-SAT로 증명 (약 4억 가지 경우)
+python -m ganglion run     examples/traffic_light.gn "tick=true" "pedestrian=true"  # 스텝 실행
+python -m ganglion plan    examples/enemy_ai.gn                # 탐색 전: 권장 층 수, 증명된 뉴런 하한
+python -m ganglion prove   examples/traffic_light.gn --neurons 4 --max-weight 2   # 작은 문제: n개로 되나? 전수 확인
+python -m ganglion shrink  examples/traffic_light.gn --net examples/ai_nets/traffic_light.json -o min.json  # 크기 줄이기
+python -m unittest discover -s tests                         # 테스트
+```
+
+`shrink`와 기호적 검증은 OR-Tools가 필요하다. 경우의 수가 `--limit`(기본 10⁶)를 넘으면 `verify`는 자동으로 기호적 검증을 쓴다. 프로젝트 안의 가상환경 `.venv`에 설치되어 있다:
+`.venv/Scripts/python -m ganglion shrink ...` (Windows). 새로 만들 때: `python -m venv .venv && .venv/Scripts/python -m pip install numpy ortools`
+
+| 예제 | 단계 | 망 크기 (입력 → 은닉 → 출력) | 검증 |
+|---|---|---|---|
+| [grade.gn](examples/grade.gn) | 상태 없는 조건문 체인 | 2 → 9 → 4 → 5 (ReLU 13개) | 202/202 ✅ |
+| [traffic_light.gn](examples/traffic_light.gn) | 신호 → 동작 + 상태 | 6 → 7 → 7 → 8 → 8 → 4 (ReLU 30개) | 24/24 ✅ |
+| [thermostat.gn](examples/thermostat.gn) | 정수 비교 + 상태 + 히스테리시스 | 5 → 10 → 11 → 8 → 8 → 6 (ReLU 37개) | 306/306 ✅ |
+
+가중치는 모두 **정수**다. 부동소수점 오차가 없어서 검증이 정확하다.
+
+## AI가 크기와 가중치를 직접 정한 결과 (백엔드 B)
+API 없이, 대화 중인 Claude가 AI 역할을 맡아 [examples/ai_nets/](examples/ai_nets/)의 가중치를 직접 설계했다.
+각 JSON의 `idea` 필드에 설계 아이디어가 적혀 있다.
+
+| 예제 | 컴파일러 (A) | Claude 설계 (B) | 검증 |
+|---|---|---|---|
+| grade | 은닉층 2개, ReLU 13개 | 은닉층 1개, **ReLU 8개** | 202/202 ✅ |
+| traffic_light | 은닉층 4개, ReLU 30개 | 은닉층 1개, **ReLU 8개** | 24/24 ✅ |
+| thermostat | 은닉층 4개, ReLU 37개 | 은닉층 1개, **ReLU 4개** | 306/306 ✅ |
+
+- grade 망은 처음에 **검증 실패**했다(출력층 부호 실수, 202개 중 20개 틀림). Claude가 반례를 보고 고친 뒤 통과했다.
+  즉 "AI가 만들고 → 검증기가 반례를 주고 → AI가 고치는" 루프가 실제로 돌았다.
+- [examples/ai_nets/enemy_ai.json](examples/ai_nets/enemy_ai.json): 적 AI. 컴파일러 36개 → Claude 설계 2층 9개 → "억제 뉴런" 요령으로 **2층 6개**(3 + 3). 두 번 모두 한 번에 검증 통과.
+- [examples/ai_nets/irrigation.json](examples/ai_nets/irrigation.json): 정원 물주기. 컴파일러 37개 → Claude 설계 2층 17개(9 + 8) → 손 축소로 **2층 12개**(6 + 6). 두 번 모두 한 번에 검증 통과(9,696가지 경우).
+  줄인 요령: ① 비를 큰 가중치(+100)로 다른 뉴런에 접어 넣어 비 중계 뉴런 제거, ② `ReLU(m − 14 − 100·물주는중)` 하나로 "습도 15 미만 또는 물주는 중"을 검사해 낮 예외 두 개를 하나로, ③ "약하게" = (T − Td) − (P − Pd)처럼 다른 출력용 뉴런을 뺄셈으로 재사용.
+
+## 최적화 컴파일러 (AI의 요령 → 컴파일 규칙)
+Claude가 손 설계에서 찾은 요령(억제 뉴런, bool을 큰 가중치로 접기, 이동 임계값 `m < 50 + 10·물주는중`, OR 접기, 뺄셈 재사용, `off = 1 − high − low`)을
+일반 규칙으로 만들어 컴파일러에 넣었다. 이제 **컴파일러가 처음부터 AI 손 설계와 같은 크기의 망을 낸다.**
+
+| 예제 | 기존 컴파일러 | 최적화 컴파일러 | Claude 손 설계 |
+|---|---|---|---|
+| grade | 13 | **8** | 8 |
+| traffic_light | 30 | **5** | 8 |
+| thermostat | 37 | **4** | 4 |
+| enemy_ai | 36 | **6** | 6 |
+| irrigation | 37 | **11** | 12 |
+| irrigation_fine | 39 | **12** | 13 |
+| ev_charger (약 148만 가지) | 45 | **15** | 15 |
+
+무작위 규칙 프로그램 900개에서 틀린 망 0개, 뉴런 수 약 1/5.
+**ev_charger**(전기차 충전기: 이력 `soc ≥ 95 − 15·[완충]`, 자정을 넘는 심야 구간, 요금 대기 중 상태 유지)는 규칙을 만든 뒤 처음 본 문제였고,
+처음엔 AI 손 설계(15개)가 컴파일러(29~30개)를 이겼다. AI의 요령 두 가지("긴급 구간 떼기", "자정을 넘는 구간 = 낮 구간과의 뺄셈")를
+"규칙별 큐브/망원 꼴"과 "one-hot 나머지 꼴"로 일반화해 넣자 컴파일러도 15개를 낸다. 덤으로 irrigation(11), irrigation_fine(12), traffic_light(5)은 손 설계보다 작아졌다. 규칙 목록은 [docs/design.md §3.6](docs/design.md).
+
+## 크기 줄이기 체계화 (v0.3, `ganglion shrink`)
+절차: **① 후보 수집**(컴파일러 망 + AI 제안 망) → **② 안전한 축소**(상수·중복·불필요 뉴런 제거, 선형 층 병합) → **②a 전수 확인**(입력 범위가 작은 문제: 1층 뉴런을 전부 나열, 출력 가중치는 아무 실수) → **③ 정확 탐색**(CP-SAT + 반례 반복, 가중치 한도 1→2→4→…→100) → **④ AI 씨앗 풀 탐색**(AI 망의 뉴런과 그 변형들 중 최소 조합을 풀이기가 고름) → **⑤ 2층 풀 탐색**(`plan`이 2층을 권할 때. 2층 = 0/1 신호의 AND/NOT + 억제 뉴런).
+탐색 전에 `plan`이 증명된 하한을 계산하고, 하한에 닿으면 바로 멈춘다([docs/theory.md](docs/theory.md)).
+출력층 가중치 범위는 `--max-out-weight`(기본 2)로 정한다. 1이면 −1/0/1만 쓰고 빠르지만, 신호등 4개 해처럼 −2가 필요한 해를 놓친다.
+자세한 설명은 [docs/design.md §4](docs/design.md).
+
+| 예제 | 컴파일러 | ② 안전한 축소 | AI(Claude) 설계 | ③ 정확 탐색 | ④ AI 씨앗 풀 탐색 | 최종 | 증명된 하한 (은닉 1층) |
+|---|---|---|---|---|---|---|---|
+| grade | 13 | 13 | 8 | 3~7개 시간 초과 | 7개 이하 시간 초과 | **8** (AI) | **8 미만 불가 (꺾임 세기, 모든 실수 가중치) → 최적** |
+| traffic_light | 30 | 28 | 8 | 5개 (수 분) | 5개 (수 초) | **4** (`prove`, 전수 확인) | 3개 불가(\|W1\|≤3, 출력 가중치 무관), 4개 불가(\|W1\|≤1) |
+| thermostat | 37 | 25 | 4 | 2~3개 시간 초과 | 풀 안에 3개 이하 없음 | **4** (AI) | **4 미만 불가 (꺾임 세기) → 최적** |
+| enemy_ai | 36 | 24 | **6 (2층)** | 2~10개 시간 초과 | 2층 풀 안에 5개 이하 없음 | **6** (AI) | 마지막 층 ≥ 3 (출력 랭크) → 2층 3개는 최적 |
+| irrigation | 37 | 35 | 17 → **12 (2층)** | 건너뜀 | 1층·2층 풀 모두 11개 이하 판정 못 함 (180초) | **12** (AI) | 마지막 층 ≥ 3, 은닉 1층이면 ≥ 4 |
+
+(숫자는 ReLU 뉴런 수. 시간 한도: 크기마다 60초, enemy_ai는 90초.)
+
+배운 점:
+- **AI와 풀이기는 서로를 보완한다.** 입력 범위가 넓은 문제(점수 0~100, 체력 0~100)는 풀이기가 시간 안에 못 풀었고, AI의 "조건을 임계값 하나로 접기" 같은 아이디어가 이겼다.
+  비트 입력만 있는 문제(신호등)는 풀이기가 AI보다 작은 망(8 → 5)을 찾았다.
+- 풀이기가 찾은 망을 읽어 보면 AI가 놓친 요령이 보인다. 예를 들어 신호등에서는 "나머지는 `1 − 다른 경우`로", "노랑 = 초록 − 초록 유지"라는 뺄셈을 썼다.
+- 신호등은 결국 **4개**로 줄었다. 1층 가중치 크기 ≤ 2인 뉴런 41,889종을 **전부** 나열하고 선형대수로 걸러서 찾았다(`prove`).
+  0/1이 아닌 뉴런(빨강이면 1+tick)과 출력 가중치 −2를 쓰는 해라서, 출력 가중치를 ±1로 묶은 앞의 탐색은 놓쳤다.
+  찾은 망: [examples/min_nets/traffic_light.json](examples/min_nets/traffic_light.json)
+- **AI 씨앗 풀 탐색**은 AI 설계를 출발점으로 삼아 정확 탐색보다 훨씬 빠르다. 신호등은 수 분 걸리던 것이 수 초로 줄었다.
+  다만 "풀 안에 없음"은 그 풀 안에서만의 결론이다. 일반적인 증명이 아니다.
+- "시간 초과"는 증명이 아니다. 표의 하한은 풀이기가 **불가능을 증명한 것만** 적었다.
+
+- 자연어 → 규칙 예시: [examples/enemy_ai.gn](examples/enemy_ai.gn) (게임 적 AI, 12,726가지 경우 검증 ✅), [examples/irrigation.gn](examples/irrigation.gn) (정원 물주기, 정수 입력 2개 + 상태, 9,696가지 경우 검증 ✅)
+- **기호적 검증**: 전수 확인이 불가능한 큰 문제도 CP-SAT로 "다른 출력을 내는 입력이 없음"을 증명한다.
+  [examples/irrigation_fine.gn](examples/irrigation_fine.gn)(약 4.1억 가지): AI 망 13개 0.1초, 컴파일러 망 39개 30초에 증명. 자세한 내용은 [docs/design.md §5.1](docs/design.md).
+- AI용 기계 판독 피드백: `python -m ganglion verify FILE.gn --net NET.json --json`
+
+## 문서
+- [docs/research.md](docs/research.md) — 기존 연구 현황과 이 프로젝트가 노리는 빈자리
+- [docs/design.md](docs/design.md) — 전체 구조, 규칙 언어 초안, 가중치 생성 규칙, 검증 방법
+- [docs/theory.md](docs/theory.md) — 층 수·뉴런 수에 관한 기존 정리와, Ganglion이 직접 쓰는 하한 증명(꺾임 세기)
+
+## 기록

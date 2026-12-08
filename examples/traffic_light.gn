@@ -1,0 +1,15 @@
+// 2단계: 신호가 오면 동작 + 상태 유지
+ganglion traffic_light
+
+input  tick       : bool   // 타이머 만료
+input  pedestrian : bool   // 보행자 버튼
+input  emergency  : bool   // 긴급차량
+state  light      : {red, green, yellow} = red
+output walk       : bool
+
+rule emergency                                -> light = red,    walk = false
+rule light == green  && (tick || pedestrian)  -> light = yellow, walk = false
+rule light == yellow && tick                  -> light = red,    walk = true
+rule light == red    && tick                  -> light = green,  walk = false
+rule light == red                             -> walk = true
+else                                          -> walk = false
