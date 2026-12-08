@@ -49,7 +49,7 @@ class TestParse(unittest.TestCase):
     def test_errors(self):
         bad = [
             ("rule g + a >= 1 -> o = 1", "int variables only"),
-            ("rule a >= 1 -> o = a / 2", "unexpected character"),
+            ("rule a >= 1 -> o = a % 2", "unexpected character"),
             ("rule a - a >= 0 -> o = 1", "always true or always false"),
             ("rule 2*a == 3 -> o = 1", "never be equal"),
             ("rule a > b -> o = g", "int variables only"),
@@ -105,6 +105,50 @@ class TestProducts(unittest.TestCase):
     def test_errors(self):
         for tail, msg in [("rule a*b*n >= 1 -> o = 1", "at most two variables"),
                           ("rule a*g >= 1 -> o = 1", "int variables only")]:
+            with self.subTest(tail=tail):
+                with self.assertRaises(GangError) as cm:
+                    parse(HEAD + tail)
+                self.assertIn(msg, str(cm.exception))
+
+
+class TestDivision(unittest.TestCase):
+    SRC = """
+        ganglion t
+        input a : int[-7..20]
+        input b : int[0..9]
+        input g : bool
+        output o : int[-5..30]
+        output f : bool
+        rule (a + 2) / 3 >= b - 1 && g -> o = 3*a/2 - b, f = true
+        rule (a > 3 || !g) && a*b/10 < 4 -> o = (a + 9) / 10 + b/4
+        rule (2*a - b) / 5 == 1 -> o = -a / 4
+        else -> o = 1
+    """
+
+    def test_floor_semantics(self):
+        p = parse(self.SRC)
+        # rule 1: (-7+2)//3 = -2 >= 3-1? no.  rule 2: (-7 > 3 or not g) false.  rule 3: (-14-3)//5 = -4.  else
+        self.assertEqual(step(p, {"a": -7, "b": 3, "g": True}, {}), ({"o": 1, "f": False}, {}))
+        # rule 1: (5+2)//3 = 2 >= 1 and g: o = 15//2 - 2 = 5
+        self.assertEqual(step(p, {"a": 5, "b": 2, "g": True}, {}), ({"o": 5, "f": True}, {}))
+        # rule 3: (2*3-1)//5 = 1: o = -(3//4) = 0;  (-a)/4 would differ, -a/4 means -(a//4)?  check below
+        self.assertEqual(step(p, {"a": 3, "b": 1, "g": False}, {})[0]["o"], (3 + 9) // 10 + 1 // 4)
+
+    def test_parenthesized_conditions_still_work(self):
+        p = parse(HEAD + "rule (a > 1 || g) && !(b == 2) -> o = 1")
+        self.assertEqual(step(p, {"a": 2, "b": 3, "g": False}, {"n": 0})[0]["o"], 1)
+
+    def test_exact(self):
+        p = parse(self.SRC)
+        net = compile_program(p)
+        rep = verify(p, net)
+        self.assertTrue(rep.ok and rep.exhaustive, rep.summary())
+        self.assertEqual(symbolic_verify(p, net).status, "proved")
+
+    def test_errors(self):
+        for tail, msg in [("rule a / 0 >= 1 -> o = 1", "positive whole number"),
+                          ("rule a / b >= 1 -> o = 1", "positive whole number"),
+                          ("rule (a + b) * b >= 1 -> o = 1", "no products of sums")]:
             with self.subTest(tail=tail):
                 with self.assertRaises(GangError) as cm:
                     parse(HEAD + tail)

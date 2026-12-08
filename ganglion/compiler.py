@@ -21,7 +21,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from .ast import And, BoolT, Cmp, EnumT, IntT, LinCmp, LinExpr, Not, Or, Program, Ref, lin_range
+from .ast import And, BoolT, Cmp, EnumT, IntT, LinCmp, LinExpr, Not, Or, Program, Ref, fmt_lin, is_div, lin_range
 from .codec import input_bounds, input_labels, output_labels
 from .network import Layer, Network
 
@@ -259,6 +259,8 @@ def compile_program(prog: Program) -> Network:
     prods = {}
 
     def var_unit(name, value=None) -> Aff:
+        if is_div(name):
+            return division(name)
         if isinstance(name, tuple):
             return product(*name)
         return B.unit(pos[name if value is None else f"{name}={value}"])
@@ -281,6 +283,22 @@ def compile_program(prog: Program) -> Network:
             gate = B.relu(Y * -1 + k, f"{y}<{k}")          # 0 when y >= k, >= 1 otherwise
             out = out + B.relu(xs - gate * M, f"{x}*[{y}>={k}]")
         prods[(a, b)] = out
+        return out
+
+    def division(key) -> Aff:
+        """floor(t / d) = floor(lo / d) + sum over multiples m*d in (lo, hi] of [t >= m*d]."""
+        if key in prods:
+            return prods[key]
+        _, terms, const, d = key
+        t = _sum(var_unit(n) * c for n, c in terms) + const
+        lo, hi = B.bounds(t)
+        steps = range((lo // d + 1) * d, hi + 1, d)
+        if len(steps) > MAX_PRODUCT_RANGE:
+            raise CompileError(f"division by {d}: {len(steps)} steps (more than {MAX_PRODUCT_RANGE})")
+        out = Aff(c=lo // d)
+        for c in steps:
+            out = out + B.GE(t, c, lo, hi, f"/{d}")
+        prods[key] = out
         return out
 
     def bit(e) -> Aff:
@@ -312,7 +330,7 @@ def compile_program(prog: Program) -> Network:
         if isinstance(e, LinCmp):
             t = _sum(var_unit(n) * c for n, c in e.terms)
             lo, hi = B.bounds(t)
-            label = " ".join(f"{c:+d}{n if isinstance(n, str) else '*'.join(n)}" for n, c in e.terms)
+            label = fmt_lin(e.terms)
             ge = B.GE(t, e.const, lo, hi, label)
             if e.op == ">=":
                 return ge

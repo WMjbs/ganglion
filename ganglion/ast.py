@@ -142,15 +142,27 @@ class LinExpr:
 Expr = Union[Ref, Cmp, LinCmp, Not, And, Or]
 
 
-# A term key is a variable name, or a sorted pair (x, y) for the product x*y.
+# A term key is a variable name, a sorted pair (x, y) for the product x*y, or
+# ("/", terms, const, d) for floor((sum coef*key + const) / d) with d > 0.
+
+def is_div(key) -> bool:
+    return isinstance(key, tuple) and len(key) == 4 and key[0] == "/"
+
 
 def term_value(key, env: dict) -> int:
-    return env[key] if isinstance(key, str) else env[key[0]] * env[key[1]]
+    if isinstance(key, str):
+        return env[key]
+    if is_div(key):
+        return lin_value(key[1], key[2], env) // key[3]
+    return env[key[0]] * env[key[1]]
 
 
 def term_range(key, types: dict) -> tuple:
     if isinstance(key, str):
         return types[key].lo, types[key].hi
+    if is_div(key):
+        lo, hi = lin_range(key[1], key[2], types)
+        return lo // key[3], hi // key[3]
     a, b = types[key[0]], types[key[1]]
     corners = [a.lo * b.lo, a.lo * b.hi, a.hi * b.lo, a.hi * b.hi]
     if key[0] == key[1]:  # x*x >= 0, smallest at the value nearest 0
@@ -162,7 +174,12 @@ def term_range(key, types: dict) -> tuple:
 def term_names(terms) -> set:
     out = set()
     for k, _ in terms:
-        out |= {k} if isinstance(k, str) else set(k)
+        if isinstance(k, str):
+            out.add(k)
+        elif is_div(k):
+            out |= term_names(k[1])
+        else:
+            out |= set(k)
     return out
 
 
@@ -172,7 +189,11 @@ def has_products(terms) -> bool:
 
 def term_sort_key(kv):
     k = kv[0]
-    return (0, k, "") if isinstance(k, str) else (1, k[0], k[1])
+    if isinstance(k, str):
+        return (0, k, "")
+    if is_div(k):
+        return (2, repr(k), "")
+    return (1, k[0], k[1])
 
 
 def lin_value(terms, const: int, env: dict) -> int:
@@ -196,7 +217,7 @@ def lin_range(terms, const: int, types: dict) -> tuple:
 def fmt_lin(terms, const: int = 0) -> str:
     out = ""
     for n, c in terms:
-        n = n if isinstance(n, str) else f"{n[0]}*{n[1]}"
+        n = n if isinstance(n, str) else (f"({fmt_lin(n[1], n[2])}) / {n[3]}" if is_div(n) else f"{n[0]}*{n[1]}")
         sign = "-" if c < 0 else "+"
         mag = "" if abs(c) == 1 else f"{abs(c)}*"
         out += (("-" if c < 0 else "") if not out else f" {sign} ") + mag + n

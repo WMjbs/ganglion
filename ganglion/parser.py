@@ -13,7 +13,8 @@ Grammar (newlines are not significant):
     and      := unary ("&&" unary)*
     unary    := "!" unary | "(" expr ")" | lin CMP rhs | IDENT
     lin      := ("-" | "+")? term (("+" | "-") term)*
-    term     := factor ("*" factor)*      factor := INT | IDENT   (at most two names: x*y)
+    term     := factor (("*" factor) | ("/" INT))*      factor := INT | IDENT | "(" lin ")"
+                (at most two names multiplied: x*y; "/" is floor division by a positive constant)
     value    := "true" | "false" | "-"? INT | IDENT
 
 Arithmetic is over int variables; a term may multiply two variables (x*y, 3*x*y).  A comparison between linear
@@ -28,7 +29,7 @@ from dataclasses import dataclass
 
 from .ast import (
     And, BoolT, Cmp, EnumT, GangError, IntT, LinCmp, LinExpr, Not, Or, Program, Ref, Rule, Var,
-    first_value, fmt_value, term_sort_key, value_ok,
+    first_value, fmt_value, term_names, term_sort_key, value_ok,
 )
 
 _TOKEN_RE = re.compile(
@@ -37,7 +38,7 @@ _TOKEN_RE = re.compile(
   | (?P<comment>//[^\n]*|/\*.*?\*/)
   | (?P<num>\d+)
   | (?P<ident>[A-Za-z_][A-Za-z0-9_]*)
-  | (?P<op>->|\.\.|==|!=|<=|>=|&&|\|\||[<>!=:,\[\]{}()\-+*])
+  | (?P<op>->|\.\.|==|!=|<=|>=|&&|\|\||[<>!=:,\[\]{}()\-+*/])
     """,
     re.VERBOSE | re.DOTALL,
 )
@@ -215,10 +216,18 @@ class _Parser:
             self.next()
             return Not(self.unary())
         if self.at("("):
-            self.next()
-            e = self.expr()
-            self.expect(")")
-            return e
+            # a condition in parentheses, unless arithmetic follows: (a + 99) / 100 >= n
+            save = self.i
+            try:
+                self.next()
+                e = self.expr()
+                self.expect(")")
+                t = self.peek()
+                if not (t.kind == "op" and (t.text in CMP_OPS or t.text in ("+", "-", "*", "/"))):
+                    return e
+            except GangError:
+                pass
+            self.i = save
         line = self.peek().line
         lhs = self.lin()
         t = self.peek()
@@ -235,38 +244,62 @@ class _Parser:
         return self.lin()
 
     def lin(self) -> "_Lin":
-        terms, const, sign = [], 0, 1
+        terms, const, sign = {}, 0, 1
         if self.at("-") or self.at("+"):
             sign = -1 if self.next().text == "-" else 1
         while True:
-            k, name = self.term()
-            if name is None:
-                const += sign * k
-            else:
-                terms.append((name, sign * k))
+            t_terms, t_const = self.term()
+            for k, c in t_terms.items():
+                terms[k] = terms.get(k, 0) + sign * c
+            const += sign * t_const
             if not (self.at("+") or self.at("-")):
-                return _Lin(tuple(terms), const)
+                return _Lin(tuple((k, c) for k, c in terms.items() if c), const)
             sign = -1 if self.next().text == "-" else 1
 
+    def factor(self):
+        """A linear form ({key: coef}, const)."""
+        t = self.next()
+        if t.kind == "num":
+            return {}, int(t.text)
+        if t.kind == "ident":
+            return {t.text: 1}, 0
+        if t.kind == "op" and t.text == "(":
+            inner = self.lin()
+            self.expect(")")
+            return dict(inner.terms), inner.const
+        raise GangError(f"expected a number, a name or '(', got {t.text or 'end of file'!r}", t.line)
+
     def term(self):
-        """(coef, key): key None (constant), a name, or a sorted pair of names (product)."""
-        coef, names = 1, []
-        while True:
-            t = self.next()
-            if t.kind == "num":
-                coef *= int(t.text)
-            elif t.kind == "ident":
-                names.append(t.text)
-                if len(names) > 2:
-                    raise GangError("at most two variables can be multiplied in one term", t.line)
+        """factor (("*" factor) | ("/" INT))*  ->  ({key: coef}, const).
+        key: a name, a sorted pair of names (product x*y), or ("/", terms, const, d) = floor((terms + const) / d)."""
+        terms, const = self.factor()
+        while self.at("*") or self.at("/"):
+            op = self.next()
+            if op.text == "/":
+                d = self.next()
+                if d.kind != "num" or int(d.text) == 0:
+                    raise GangError("can only divide by a positive whole number", d.line)
+                d = int(d.text)
+                if not terms:
+                    const = const // d
+                else:
+                    key = ("/", tuple(sorted(terms.items(), key=term_sort_key)), const, d)
+                    terms, const = {key: 1}, 0
+                continue
+            o_terms, o_const = self.factor()
+            if not o_terms:
+                terms, const = {k: c * o_const for k, c in terms.items()}, const * o_const
+            elif not terms:
+                terms, const = {k: c * const for k, c in o_terms.items()}, o_const * const
+            elif (len(terms) == 1 and len(o_terms) == 1 and const == 0 and o_const == 0
+                  and all(isinstance(k, str) for k in list(terms) + list(o_terms))):
+                (a, ca), = terms.items()
+                (b, cb), = o_terms.items()
+                terms = {tuple(sorted((a, b))): ca * cb}
             else:
-                raise GangError(f"expected a number or a name, got {t.text or 'end of file'!r}", t.line)
-            if not self.at("*"):
-                break
-            self.next()
-        if not names:
-            return coef, None
-        return coef, names[0] if len(names) == 1 else tuple(sorted(names))
+                raise GangError("at most two variables can be multiplied in one term "
+                                "(no products of sums or of divisions)", op.line)
+        return {k: c for k, c in terms.items() if c}, const
 
 
 @dataclass(frozen=True)
@@ -302,7 +335,7 @@ def _int_terms(terms, prog: Program, line: int, what: str) -> dict:
     """Combine repeated names; every name must be a readable int variable."""
     out = {}
     for key, c in terms:
-        for name in ([key] if isinstance(key, str) else key):
+        for name in sorted(term_names([(key, 1)])):
             var = prog.var(name)
             if var is None:
                 raise GangError(f"unknown name {name}", line)

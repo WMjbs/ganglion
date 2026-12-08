@@ -23,7 +23,7 @@ from typing import Optional
 
 import numpy as np
 
-from .ast import And, BoolT, Cmp, EnumT, IntT, LinCmp, LinExpr, Not, Or, Program, Ref, domain_size, lin_range, term_range
+from .ast import And, BoolT, Cmp, EnumT, IntT, LinCmp, LinExpr, Not, Or, Program, Ref, domain_size, is_div, lin_range, term_range
 from .codec import DecodeError, decode, encode, encode_value, input_labels, output_labels
 from .interp import step
 from .network import Network
@@ -93,6 +93,14 @@ def symbolic_verify(prog: Program, net: Network, time_limit: float = 300.0, work
     def term(key):
         if isinstance(key, str):
             return var[key]
+        if is_div(key) and key not in prods:  # floor: d*q <= t <= d*q + d - 1
+            _, terms, const, d = key
+            lo, hi = term_range(key, types_)
+            q = m.NewIntVar(lo, hi, "")
+            t = sum(c * term(n) for n, c in terms) + const
+            m.Add(d * q <= t)
+            m.Add(t <= d * q + d - 1)
+            prods[key] = q
         if key not in prods:
             lo, hi = term_range(key, types_)
             p = m.NewIntVar(lo, hi, "")
