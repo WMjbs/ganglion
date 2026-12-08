@@ -1,0 +1,11 @@
+ganglion receive_credit
+// NEEDS: indexed frame storage for out-of-order reassembly and sequence tracking.
+input arrived : int[0..16]
+input consumed : int[0..16]
+state queued : int[0..16] = 0
+output credit : int[0..12] = 12
+output accepted : bool = true
+
+rule consumed >= queued                     -> queued = arrived, credit = 16 - arrived
+rule queued - consumed + arrived > 16       -> queued = queued - consumed, credit = 16 - queued + consumed, accepted = false
+else                                       -> queued = queued - consumed + arrived, credit = 16 - queued + consumed - arrived

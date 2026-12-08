@@ -1,0 +1,9 @@
+ganglion margin_collateral
+// NEEDS: variable multiplication for risk-dependent haircuts and division for settlement-currency rounding.
+input collateral_lots : int[0..30000]
+input required_units : int[0..60000]
+output notify : bool = false
+output shortfall_display : int[0..10000] = 0
+
+rule required_units > 2*collateral_lots -> notify = true, shortfall_display = required_units - 2*collateral_lots
+else                                    -> notify = false

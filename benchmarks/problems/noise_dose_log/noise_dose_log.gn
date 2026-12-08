@@ -1,0 +1,11 @@
+ganglion noise_dose_log
+input reset : bool
+input dose : int[0..20]
+input allowance : int[1..60]
+state total : int[0..60] = 0
+output alert : bool = false
+output remaining : int[0..60] = 0
+
+rule reset                     -> total = 0, remaining = allowance
+rule total + dose >= allowance -> total = total + dose, alert = true
+else                          -> total = total + dose, remaining = allowance - total - dose

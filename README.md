@@ -59,7 +59,7 @@ python -m ganglion verify  examples/irrigation_fine.gn --symbolic # 전수 확�
 python -m ganglion run     examples/traffic_light.gn "tick=true" "pedestrian=true"  # 스텝 실행
 python -m ganglion plan    examples/enemy_ai.gn                # 탐색 전: 권장 층 수, 증명된 뉴런 하한
 python -m ganglion prove   examples/traffic_light.gn --neurons 4 --max-weight 2   # 작은 문제: n개로 되나? 전수 확인
-python -m ganglion shrink  examples/traffic_light.gn --net examples/ai_nets/traffic_light.json -o min.json  # 크기 줄이기
+python -m ganglion shrink  examples/traffic_light.gn --net examples/ai_nets/traffic_light.json -o min.json  # 크기 줄이기 (--budget 초: 탐색 전체 시간, 기본 600)
 python -m unittest discover -s tests                         # 테스트
 ```
 

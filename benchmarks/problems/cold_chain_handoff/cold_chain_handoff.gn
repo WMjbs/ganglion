@@ -1,0 +1,15 @@
+ganglion cold_chain_handoff
+// NEEDS: multiplication of the temperature difference by variable elapsed time.
+input restart : bool
+input temp : int[-3..15]
+input limit_temp : int[2..8]
+state exposure : int[0..30] = 0
+state age : int[0..20] = 0
+output hold : bool = false
+
+rule restart                                                    -> exposure = 0, age = 0
+rule temp > limit_temp && exposure + temp - limit_temp >= 30    -> exposure = exposure + temp - limit_temp, age = age + 1, hold = true
+rule temp > limit_temp && age >= 19                              -> exposure = exposure + temp - limit_temp, age = age + 1, hold = true
+rule temp > limit_temp                                          -> exposure = exposure + temp - limit_temp, age = age + 1
+rule age >= 19 || exposure == 30                                -> age = age + 1, hold = true
+else                                                            -> age = age + 1

@@ -217,6 +217,12 @@ def cmd_shrink(args) -> int:
         print(f"  {best.neuron_count()} neurons meets the proven lower bound: optimal for 1 hidden layer, "
               f"skipping search")
 
+    import time as _time
+    deadline = _time.time() + args.budget
+
+    def left():
+        return deadline - _time.time()
+
     # stage 2a: small domains - enumerate every first-layer neuron (any real output weights)
     d = cs.X.shape[1]
     if (not args.no_search and not optimal(best) and cs.exhaustive and len(cs.X) <= 5000 and d <= 8):
@@ -252,24 +258,26 @@ def cmd_shrink(args) -> int:
         start = max(1, lb.neurons)
         w2 = args.max_out_weight
         print(f"stage 2: exact search, 1 hidden layer, n = {start}..{top}, |W1| <= {args.max_weight}, |W2| <= {w2}")
-        res = search(prog, cs, top, max_weight=args.max_weight, time_limit=args.time_limit, start=start, w2=w2)
+        res = search(prog, cs, top, max_weight=args.max_weight, time_limit=args.time_limit, start=start, w2=w2,
+                     deadline=deadline)
         proofs = [(st.neurons, st.proven_M) for st in res.steps if st.proven_M]
         if res.net is not None:
             record("exact search", res.net)
         best = min((n for _, n in ladder), key=_size_key)
 
-    if not args.no_pool and not optimal(best):
+    if not args.no_pool and not optimal(best) and left() >= 1:
         print(f"stage 3: AI-seeded pool search (seeds: first layers of {len(ladder)} candidates)")
         net = pool_search(prog, cs, [n for _, n in ladder], rounds=args.pool_rounds,
-                          time_limit=args.time_limit, beat=best.neuron_count(), w2=args.max_out_weight)
+                          time_limit=min(args.time_limit, left()), beat=best.neuron_count(), w2=args.max_out_weight)
         if net is not None:
             record("pool search", net)
         best = min((n for _, n in ladder), key=_size_key)
 
-    if adv.hidden_layers >= 2 and not args.no_pool:
+    if adv.hidden_layers >= 2 and not args.no_pool and left() >= 1:
         print(f"stage 4: two-layer pool search (depth advice: {adv.hidden_layers}), beat {best.neuron_count()}")
         net = pool_search2(prog, cs, [n for _, n in ladder], beat=best.neuron_count(),
-                           time_limit=max(args.time_limit, 300), call_limit=max(args.time_limit, 120),
+                           time_limit=min(max(args.time_limit, 300), left()),
+                           call_limit=min(max(args.time_limit, 120), left()),
                            w2=args.max_out_weight)
         if net is not None:
             record("two-layer pool search", net)
@@ -390,6 +398,8 @@ def main(argv=None) -> int:
     s.add_argument("--max-out-weight", type=int, default=2,
                    help="bound on |output-layer weight| in the searches (1 = only -1/0/1; larger is slower)")
     s.add_argument("--time-limit", type=float, default=120.0, help="seconds per hidden size")
+    s.add_argument("--budget", type=float, default=600.0,
+                   help="total seconds for the search stages 2-4 (the best network so far is kept)")
     s.add_argument("--no-search", action="store_true", help="skip the exact search (stage 2)")
     s.add_argument("--no-pool", action="store_true", help="skip the AI-seeded pool search (stage 3)")
     s.add_argument("--pool-rounds", type=int, default=4, help="re-seeding rounds for the pool search")

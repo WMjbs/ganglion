@@ -1,0 +1,11 @@
+ganglion loyalty_redemption
+input event : {earn, redeem, expire}
+input amount : int[1..24]
+state points : int[0..40] = 0
+output cash_due : int[0..24] = 0
+output spent : int[0..24] = 0
+
+rule event == expire                     -> points = 0
+rule event == earn                       -> points = points + 2*amount
+rule event == redeem && points >= amount -> points = points - amount, spent = amount
+else                                     -> cash_due = amount - points, spent = points, points = 0

@@ -1,0 +1,10 @@
+ganglion axle_load_ticket
+input front : int[0..30000]
+input rear : int[0..30000]
+input legal_total : int[10000..40000]
+output printed_total : int[0..40000] = 0
+output excess : int[0..50000] = 0
+output pass : bool = true
+
+rule front + rear > legal_total -> printed_total = front + rear, excess = front + rear - legal_total, pass = false
+else                            -> printed_total = front + rear

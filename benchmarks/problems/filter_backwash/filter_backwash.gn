@@ -1,0 +1,12 @@
+ganglion filter_backwash
+input event : {filter, backwash, refill}
+input units : int[1..10]
+state loading : int[0..30] = 0
+state reserve : int[0..24] = 12
+output used : int[0..10] = 0
+output result : {normal, washed, deferred} = normal
+
+rule event == backwash && loading >= 12 && reserve >= units -> reserve = reserve - units, loading = loading - 2*units, used = units, result = washed
+rule event == backwash -> result = deferred
+rule event == refill   -> reserve = reserve + units
+else                   -> loading = loading + units

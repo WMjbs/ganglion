@@ -801,3 +801,393 @@ upper bound  : compiler gives 14 neurons [4, 4, 6] (plain compiler: 14 in 3 hidd
 - **`plan` 5분 초과 → 해결.** 1층 하한 계산이 큰 범위의 모든 값을 훑던 것을 연속 구간 창(최대 2,000개)으로 제한했다(하한은 그대로 유효). 위 네 문제 3~9초.
 - ~~남은 과제: 산술 문법을 최적화 컴파일러가 다루지 못함~~ → 지원함([design.md §3.6의 12](../docs/design.md)). 기존 / 최적화 뉴런:
   PIN 잠금 28 / 10, 표본 누락 14 / 4, 차량 배차 17 / 7, 잔액 한도 26 / 9, 배송 요금 부분판 26 / 10, 적응형 재전송 37 / 20. 모두 검증(큰 것은 기호적 증명) 통과.
+
+## 3차: 산술 새 문제 (TASK3)
+
+경우의 수는 모든 입력과 상태 값의 조합이다. 검증과 시간 열은 기존 → 최적화 순서이며 시간 열의 마지막 값은 `plan`이다. 층은 최적화 망의 은닉층과 층별 뉴런 수다. 여러 문제를 병행 실행해 시작부터 종료까지 경과 시간을 쟀다.
+
+| 문제 | 분야 | 분류 | 쓴 산술 기능 | 부족 기능 | 경우의 수 | 기존 뉴런 | 최적화 뉴런 | shrink 뉴런 | 층 | 검증 | 시간(verify / plan) | 시나리오 |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| [arcade_combo](problems/arcade_combo/problem.md) | 게임 | C | 콤보 상태, 오차 비교, 점수식 | — | 882 | 26 | 12 | — (300초 제한) | 2 (5+7) | `VERIFIED` / `VERIFIED` | 0.39초 / 2.06초 / 2.06초 | 6/6 `network agrees` |
+| [arena_shield](problems/arena_shield/problem.md) | 게임 | C | 충전·대기 상태, 공격력 비교, 피해식 | — | 2,535 | 31 | 18 | — (300초 제한) | 2 (10+8) | `VERIFIED` / `VERIFIED` | 0.34초 / 2.91초 / 4.83초 | 6/6 `network agrees` |
+| [filter_backwash](problems/filter_backwash/problem.md) | 기기 제어 | C | 오염·수량 상태, 역세수 비교, 정수 배율 | — | 23,250 | 36 | 22 | — (300초 제한) | 2 (8+14) | `VERIFIED` / `VERIFIED` | 1.48초 / 5.31초 / 5.84초 | 6/6 `network agrees` |
+| [lift_regen](problems/lift_regen/problem.md) | 기기 제어 | A | 에너지 상태, 회수·수요 비교, 전력·폐열식 | — | 24,002,800,100,001 | 36 | 9 | — (백만 초과) | 2 (5+4) | `VERIFIED (symbolic)` / `VERIFIED (symbolic)` | 0.95초 / 3.49초 / 21.53초 | 6/6 `network agrees` |
+| [stock_reservation](problems/stock_reservation/problem.md) | 업무 규칙 | C | 재고·예약 상태, 수량 비교, 가용 재고식 | — | 44,100 | 101 | 39 | — (300초 제한) | 2 (13+26) | `VERIFIED` / `VERIFIED` | 2.56초 / 8.27초 / 13.64초 | 6/6 `network agrees` |
+| [loyalty_redemption](problems/loyalty_redemption/problem.md) | 업무 규칙 | C | 포인트 상태, 결제액 비교, 현금 차액식 | — | 2,952 | 33 | 11 | — (300초 제한) | 2 (5+6) | `VERIFIED` / `VERIFIED` | 2.42초 / 8.13초 / 8.05초 | 6/6 `network agrees` |
+| [receive_credit](problems/receive_credit/problem.md) | 통신 | C | 큐 길이 상태, 소비량 비교, 광고 윈도우식 | 인덱스 저장/배열 | 4,913 | 32 | 17 | — (300초 제한) | 2 (7+10) | `VERIFIED` / `VERIFIED` | 2.14초 / 7.42초 / 8.47초 | 5/5 `network agrees` |
+| [telemetry_bucket](problems/telemetry_bucket/problem.md) | 통신 | C | 토큰 상태, 메시지 비용 비교, 보충·차감식 | — | 8,064 | 35 | 15 | — (300초 제한) | 2 (7+8) | `VERIFIED` / `VERIFIED` | 3.47초 / 11.72초 / 13.53초 | 6/6 `network agrees` |
+| [axle_load_ticket](problems/axle_load_ticket/problem.md) | 교통·물류 | A | 실측 합계 비교, 표기·초과 중량식 | — | 27,002,700,090,001 | 20 | 5 | — (백만 초과) | 1 (5) | `VERIFIED (symbolic)` / `VERIFIED (symbolic)` | 108.17초 / 6.83초 / 34.45초 | 5/5 `network agrees` |
+| [margin_collateral](problems/margin_collateral/problem.md) | 금융 | B | 배율 비교, 증거금 부족액식 | 변수 곱셈, 나눗셈 및 반올림 | 1,800,090,001 | 8 | 4 | — (백만 초과) | 1 (4) | `VERIFIED (symbolic)` / `VERIFIED (symbolic)` | 2.73초 / 56.66초 / 20.55초 | 5/5 `network agrees` |
+| [noise_dose_log](problems/noise_dose_log/problem.md) | 안전 | C | 소음량 상태, 누적 한도 비교, 잔여량식 | — | 153,720 | 23 | 12 | — (300초 제한) | 2 (7+5) | `VERIFIED` / `VERIFIED` | 6.17초 / 8.91초 / 10.44초 | 6/6 `network agrees` |
+| [cold_chain_handoff](problems/cold_chain_handoff/problem.md) | 교통·물류 | C | 노출·운송시간 상태, 온도 비교, 누적식 | 변수 곱셈 | 173,166 | 54 | 18 | — (300초 제한) | 2 (10+8) | `VERIFIED` / `VERIFIED` | 5.75초 / 10.58초 / 11.36초 | 6/6 `network agrees` |
+
+### 분류와 언어 범위
+
+- 분류 A 2 · B 1 · B' 0 · C 9 · D 0. 규모 제한에 걸린 문제는 C로 집계했다.
+- 부족 기능은 변수 곱셈 2건, 인덱스 저장/배열 1건, 나눗셈 및 반올림 1건 순이다. 일부만 표현한 문제의 범위는 각 명세와 `// NEEDS:`에 적었다.
+- 큰 범위 3개는 기존·최적화 모두 기호적 검증을 사용했다. 정수 상태가 2개 이상인 문제는 `arena_shield`, `filter_backwash`, `stock_reservation`, `cold_chain_handoff`이고, `stock_reservation`은 규칙도 9개다(`else` 포함).
+- 원래 기반 Python 경로에 접근할 수 없어 `.venv/pyvenv.cfg`의 `home`을 로컬 Python 3.10.15로 임시 변경했다. 작업 뒤 원본과 직접 바이트를 비교했고 SHA-256 `D33F48E16BED0ED268B0D6C78859EBED337E3C266C6F91161B12CCAEF97AD3E3`도 일치했다.
+
+### 최적화 뉴런 비율이 가장 높은 세 문제
+
+- `filter_backwash` 22/36 (61.1%). `plan`의 한 은닉층 하한은 5개다. 여과·보충·역세에서 상태 두 개의 갱신 여부가 달라지고, 역세 승인에는 두 조건과 오염량의 하한 포화가 붙는다. 마지막 은닉층 하한 5에 비해 실제 마지막 층은 14개다.
+- `arena_shield` 18/31 (58.1%). `plan`의 한 은닉층 하한은 3개다. 피격 시의 차액, 재충전의 상한, 대기 카운터의 하한을 우선순위에 맞게 처리하면서 상태별 유지도 계산한다. 마지막 은닉층 하한 3에 비해 실제 마지막 층은 8개다.
+- `receive_credit` 17/32 (53.1%). `plan`의 한 은닉층 하한은 4개다. 기존 큐의 완전 소진, 배치 전량 거절, 광고 윈도우 포화를 서로 다른 구간에서 처리한다. 한 층만 쓸 때의 굴곡 하한은 4개이고, 두 층 구성의 마지막 층 하한은 3개인 데 비해 실제 마지막 층은 10개다.
+
+비교에 쓴 하한은 한 은닉층을 쓰는 망 또는 모든 깊이의 마지막 층에 적용된다. 규칙 구성에 따른 설명은 측정한 비율에 대한 해석이다.
+
+### 1분 이상 걸린 단계
+
+- `noise_dose_log`의 `shrink` 명령을 300초에 중단했다. 입력 소음량 0~20·한도 1~60, 누적량 0~60. 입력 3개, 상태 1개, 규칙 3개.
+- `telemetry_bucket`의 `shrink` 명령을 300초에 중단했다. 입력 보충 0~7·비용 1~24, 토큰 0~20. 입력 3개, 상태 1개, 규칙 4개.
+- `filter_backwash`의 `shrink` 명령을 300초에 중단했다. 입력 물량 1~10, 오염 0~30, 역세수 0~24. 입력 2개, 상태 2개, 규칙 4개.
+- `stock_reservation`의 `shrink` 명령을 300초에 중단했다. 입력 요청량 1~20, 실물·예약 각각 0~20. 입력 2개, 상태 2개, 규칙 9개.
+- `arcade_combo`의 `shrink` 명령을 300초에 중단했다. 입력 두 범위 0~6, 콤보 0~8. 입력 3개, 상태 1개, 규칙 4개.
+- `arena_shield`의 `shrink` 명령을 300초에 중단했다. 입력 공격력·충전량 0~12, 방패 0~12, 대기 0~4. 입력 2개, 상태 2개, 규칙 4개.
+- `loyalty_redemption`의 `shrink` 명령을 300초에 중단했다. 입력 거래액 1~24, 포인트 0~40. 입력 2개, 상태 1개, 규칙 4개.
+- `receive_credit`의 `shrink` 명령을 300초에 중단했다. 입력 도착·소비와 큐 각각 0~16. 입력 2개, 상태 1개, 규칙 3개.
+- `cold_chain_handoff`의 `shrink` 명령을 300초에 중단했다. 입력 온도 −3~15·허용치 2~8, 노출 0~30, 운송시간 0~20. 입력 3개, 상태 2개, 규칙 6개.
+- `axle_load_ticket`의 `verify --plain` 명령에 108.17초가 걸렸다(CP-SAT 107.4초). 두 축 각각 0~30,000kg, 등록 한도 10,000~40,000kg. 입력 3개, 상태 0개, 규칙 2개.
+
+### 포화 전에 따로 판정한 경우
+
+- `stock_reservation`은 입고 한도를 넘으면 전량 반려하고 재고를 유지한다. 가용 수량 표시에는 상한 9를 적용한다.
+- `receive_credit`은 소비 뒤 새 배치가 큐 용량을 넘으면 일괄 거절한다. 윈도우 광고에는 상한 12를 적용한다.
+- `telemetry_bucket`은 보충 직후 토큰을 20으로 제한한 값으로 비용을 판정한다. 상한을 적용하기 전에는 비용을 충족할 수 있는 틱도 거절한다.
+- `lift_regen`은 버퍼 저장량을 포화시키기 전에 초과분을 계산해 폐열로 집계한다. `axle_load_ticket`은 표시를 40,000kg으로 제한하기 전에 실측값으로 초과량을 판정한다.
+
+### check, run 및 shrink 시간
+
+경우의 수가 100만 이하인 문제에는 `shrink <파일> --no-pool -o <저장소 밖 임시 파일>`을 실행했다. 최종 뉴런 수는 명령의 `smallest` 출력에서 확인한다.
+
+| 문제 | check | run | shrink | shrink 결과 |
+|---|---|---|---|---|
+| `arcade_combo` | 0.36초 | 2.00초 | 300초 제한 | 마지막 출력 stage 2: exact search, 1 hidden layer, n = 2..12, &#124;W1&#124; <= 100, &#124;W2&#124; <= 2 |
+| `arena_shield` | 0.30초 | 4.55초 | 300초 제한 | 마지막 출력 stage 2a: exhaustive check (small domain), n in [3, 4], &#124;W1&#124; <= 3, any real output weights |
+| `filter_backwash` | 0.80초 | 6.44초 | 300초 제한 | 마지막 출력 stage 2: exact search, 1 hidden layer, n = 5..12, &#124;W1&#124; <= 100, &#124;W2&#124; <= 2 |
+| `lift_regen` | 0.64초 | 11.41초 | — | 백만 초과 |
+| `stock_reservation` | 0.86초 | 9.61초 | 300초 제한 | 마지막 출력 stage 2: exact search, 1 hidden layer, n = 4..12, &#124;W1&#124; <= 100, &#124;W2&#124; <= 2 |
+| `loyalty_redemption` | 2.83초 | 8.78초 | 300초 제한 | 마지막 출력 stage 2a: exhaustive check (small domain), n in [3, 4], &#124;W1&#124; <= 3, any real output weights |
+| `receive_credit` | 2.28초 | 9.16초 | 300초 제한 | 마지막 출력 stage 2: exact search, 1 hidden layer, n = 4..12, &#124;W1&#124; <= 100, &#124;W2&#124; <= 2 |
+| `telemetry_bucket` | 2.42초 | 13.09초 | 300초 제한 | 마지막 출력 stage 2: exact search, 1 hidden layer, n = 3..12, &#124;W1&#124; <= 100, &#124;W2&#124; <= 2 |
+| `axle_load_ticket` | 3.17초 | 15.39초 | — | 백만 초과 |
+| `margin_collateral` | 5.23초 | 9.97초 | — | 백만 초과 |
+| `noise_dose_log` | 4.70초 | 6.28초 | 300초 제한 | 마지막 출력 stage 2: exact search, 1 hidden layer, n = 3..11, &#124;W1&#124; <= 100, &#124;W2&#124; <= 2 |
+| `cold_chain_handoff` | 1.20초 | 6.34초 | 300초 제한 | 마지막 출력 stage 2: exact search, 1 hidden layer, n = 3..12, &#124;W1&#124; <= 100, &#124;W2&#124; <= 2 |
+
+### 시나리오 재현
+
+12개 시나리오의 69스텝 중 69스텝에서 `network agrees`를 확인했다. 각 명세에서 손으로 계산한 출력과 다음 상태를 대조했다.
+
+<details>
+<summary>arcade_combo · 6/6 일치</summary>
+
+①·③·⑤에서 등호 판정, ④·⑤에서 점수의 상한 30, ⑤에서 콤보 10 → 8, ⑥에서 콤보 초기화를 확인했다.
+
+```powershell
+.venv/Scripts/python -m ganglion run benchmarks/problems/arcade_combo/arcade_combo.gn event=note,error_frames=1,tolerance=1 event=note,error_frames=0,tolerance=1 event=note,error_frames=1,tolerance=1 event=note,error_frames=0,tolerance=1 event=note,error_frames=1,tolerance=1 event=note,error_frames=2,tolerance=1
+```
+
+```text
+step 1: in[event=note, error_frames=1, tolerance=1] state[combo=0]
+   -> out[points=5] next[combo=2]  network agrees
+step 2: in[event=note, error_frames=0, tolerance=1] state[combo=2]
+   -> out[points=20] next[combo=4]  network agrees
+step 3: in[event=note, error_frames=1, tolerance=1] state[combo=4]
+   -> out[points=25] next[combo=6]  network agrees
+step 4: in[event=note, error_frames=0, tolerance=1] state[combo=6]
+   -> out[points=30] next[combo=8]  network agrees
+step 5: in[event=note, error_frames=1, tolerance=1] state[combo=8]
+   -> out[points=30] next[combo=8]  network agrees
+step 6: in[event=note, error_frames=2, tolerance=1] state[combo=8]
+   -> out[points=0] next[combo=0]  network agrees
+```
+
+</details>
+
+<details>
+<summary>arena_shield · 6/6 일치</summary>
+
+① 충전량 16 → 12, ② 대기 −1 → 0, ③ 충전량과 공격력 12가 같을 때 피해 0을 확인했다. ④ 부족분 3이 피해로 나왔고 ⑤ 충전 요청은 대기로 처리됐다.
+
+```powershell
+.venv/Scripts/python -m ganglion run benchmarks/problems/arena_shield/arena_shield.gn event=recharge,amount=4 event=idle,amount=0 event=hit,amount=12 event=hit,amount=3 event=recharge,amount=12 event=idle,amount=0
+```
+
+```text
+step 1: in[event=recharge, amount=4] state[energy=12, cooldown=0]
+   -> out[damage=0] next[energy=12, cooldown=0]  network agrees
+step 2: in[event=idle, amount=0] state[energy=12, cooldown=0]
+   -> out[damage=0] next[energy=12, cooldown=0]  network agrees
+step 3: in[event=hit, amount=12] state[energy=12, cooldown=0]
+   -> out[damage=0] next[energy=0, cooldown=4]  network agrees
+step 4: in[event=hit, amount=3] state[energy=0, cooldown=4]
+   -> out[damage=3] next[energy=0, cooldown=4]  network agrees
+step 5: in[event=recharge, amount=12] state[energy=0, cooldown=4]
+   -> out[damage=0] next[energy=0, cooldown=3]  network agrees
+step 6: in[event=idle, amount=0] state[energy=0, cooldown=3]
+   -> out[damage=0] next[energy=0, cooldown=2]  network agrees
+```
+
+</details>
+
+<details>
+<summary>filter_backwash · 6/6 일치</summary>
+
+③ 오염량 19에서 역세수 10을 사용해 오염량 −1 → 0, ⑥ 역세수와 요청량이 모두 2일 때 승인해 잔량 0을 확인했다.
+
+```powershell
+.venv/Scripts/python -m ganglion run benchmarks/problems/filter_backwash/filter_backwash.gn event=filter,units=9 event=filter,units=10 event=backwash,units=10 event=filter,units=10 event=filter,units=10 event=backwash,units=2
+```
+
+```text
+step 1: in[event=filter, units=9] state[loading=0, reserve=12]
+   -> out[used=0, result=normal] next[loading=9, reserve=12]  network agrees
+step 2: in[event=filter, units=10] state[loading=9, reserve=12]
+   -> out[used=0, result=normal] next[loading=19, reserve=12]  network agrees
+step 3: in[event=backwash, units=10] state[loading=19, reserve=12]
+   -> out[used=10, result=washed] next[loading=0, reserve=2]  network agrees
+step 4: in[event=filter, units=10] state[loading=0, reserve=2]
+   -> out[used=0, result=normal] next[loading=10, reserve=2]  network agrees
+step 5: in[event=filter, units=10] state[loading=10, reserve=2]
+   -> out[used=0, result=normal] next[loading=20, reserve=2]  network agrees
+step 6: in[event=backwash, units=2] state[loading=20, reserve=2]
+   -> out[used=2, result=washed] next[loading=16, reserve=0]  network agrees
+```
+
+</details>
+
+<details>
+<summary>lift_regen · 6/6 일치</summary>
+
+① 외부 전력 20,000, ⑤ 저장 80,000 → 60,000 및 폐열 20,000, ⑥ 회수량과 수요가 같은 틱의 버퍼 유지를 확인했다.
+
+```powershell
+.venv/Scripts/python -m ganglion run benchmarks/problems/lift_regen/lift_regen.gn recovered=0,demand=20000 recovered=20000,demand=0 recovered=20000,demand=0 recovered=20000,demand=0 recovered=20000,demand=0 recovered=12000,demand=12000
+```
+
+```text
+step 1: in[recovered=0, demand=20000] state[stored=0]
+   -> out[grid=20000, dissipated=0] next[stored=0]  network agrees
+step 2: in[recovered=20000, demand=0] state[stored=0]
+   -> out[grid=0, dissipated=0] next[stored=20000]  network agrees
+step 3: in[recovered=20000, demand=0] state[stored=20000]
+   -> out[grid=0, dissipated=0] next[stored=40000]  network agrees
+step 4: in[recovered=20000, demand=0] state[stored=40000]
+   -> out[grid=0, dissipated=0] next[stored=60000]  network agrees
+step 5: in[recovered=20000, demand=0] state[stored=60000]
+   -> out[grid=0, dissipated=20000] next[stored=60000]  network agrees
+step 6: in[recovered=12000, demand=12000] state[stored=60000]
+   -> out[grid=0, dissipated=0] next[stored=60000]  network agrees
+```
+
+</details>
+
+<details>
+<summary>stock_reservation · 6/6 일치</summary>
+
+① 실물 20·표시 9, ② 초과 입고 전량 반려, ③·④ 가용량·예약량과 같은 수량 승인, ⑤·⑥ 부족 수량 반려를 확인했다.
+
+```powershell
+.venv/Scripts/python -m ganglion run benchmarks/problems/stock_reservation/stock_reservation.gn event=receive,units=20 event=receive,units=1 event=reserve,units=20 event=ship,units=20 event=reserve,units=1 event=cancel,units=1
+```
+
+```text
+step 1: in[event=receive, units=20] state[stock=0, held=0]
+   -> out[accepted=true, available=9] next[stock=20, held=0]  network agrees
+step 2: in[event=receive, units=1] state[stock=20, held=0]
+   -> out[accepted=false, available=9] next[stock=20, held=0]  network agrees
+step 3: in[event=reserve, units=20] state[stock=20, held=0]
+   -> out[accepted=true, available=0] next[stock=20, held=20]  network agrees
+step 4: in[event=ship, units=20] state[stock=20, held=20]
+   -> out[accepted=true, available=0] next[stock=0, held=0]  network agrees
+step 5: in[event=reserve, units=1] state[stock=0, held=0]
+   -> out[accepted=false, available=0] next[stock=0, held=0]  network agrees
+step 6: in[event=cancel, units=1] state[stock=0, held=0]
+   -> out[accepted=false, available=0] next[stock=0, held=0]  network agrees
+```
+
+</details>
+
+<details>
+<summary>loyalty_redemption · 6/6 일치</summary>
+
+① 적립 48 → 40, ③ 잔여 16과 결제액 16이 같을 때 전액 포인트 결제, ④ 현금 5 청구, ⑥ 일괄 만료를 확인했다.
+
+```powershell
+.venv/Scripts/python -m ganglion run benchmarks/problems/loyalty_redemption/loyalty_redemption.gn event=earn,amount=24 event=redeem,amount=24 event=redeem,amount=16 event=redeem,amount=5 event=earn,amount=7 event=expire,amount=1
+```
+
+```text
+step 1: in[event=earn, amount=24] state[points=0]
+   -> out[cash_due=0, spent=0] next[points=40]  network agrees
+step 2: in[event=redeem, amount=24] state[points=40]
+   -> out[cash_due=0, spent=24] next[points=16]  network agrees
+step 3: in[event=redeem, amount=16] state[points=16]
+   -> out[cash_due=0, spent=16] next[points=0]  network agrees
+step 4: in[event=redeem, amount=5] state[points=0]
+   -> out[cash_due=5, spent=0] next[points=0]  network agrees
+step 5: in[event=earn, amount=7] state[points=0]
+   -> out[cash_due=0, spent=0] next[points=14]  network agrees
+step 6: in[event=expire, amount=1] state[points=14]
+   -> out[cash_due=0, spent=0] next[points=0]  network agrees
+```
+
+</details>
+
+<details>
+<summary>receive_credit · 5/5 일치</summary>
+
+② 초과 배치 전량 거절, ③ 비운 두 칸에 두 프레임 수락, ④ 큐 길이와 소비량이 같은 경우 및 광고 여유 15 → 12, ⑤ 초과 소비와 광고 여유 16 → 12를 확인했다.
+
+```powershell
+.venv/Scripts/python -m ganglion run benchmarks/problems/receive_credit/receive_credit.gn arrived=16,consumed=0 arrived=1,consumed=0 arrived=2,consumed=2 arrived=1,consumed=16 arrived=0,consumed=4
+```
+
+```text
+step 1: in[arrived=16, consumed=0] state[queued=0]
+   -> out[credit=0, accepted=true] next[queued=16]  network agrees
+step 2: in[arrived=1, consumed=0] state[queued=16]
+   -> out[credit=0, accepted=false] next[queued=16]  network agrees
+step 3: in[arrived=2, consumed=2] state[queued=16]
+   -> out[credit=0, accepted=true] next[queued=16]  network agrees
+step 4: in[arrived=1, consumed=16] state[queued=16]
+   -> out[credit=12, accepted=true] next[queued=1]  network agrees
+step 5: in[arrived=0, consumed=4] state[queued=1]
+   -> out[credit=12, accepted=true] next[queued=0]  network agrees
+```
+
+</details>
+
+<details>
+<summary>telemetry_bucket · 6/6 일치</summary>
+
+③ 보충 직후 토큰과 비용이 20으로 같아서 전송했다. ⑥ 보충 결과 21 → 20이며 비용 21인 메시지를 거절했다.
+
+```powershell
+.venv/Scripts/python -m ganglion run benchmarks/problems/telemetry_bucket/telemetry_bucket.gn pending=false,refill=7,cost=1 pending=false,refill=7,cost=1 pending=true,refill=6,cost=20 pending=false,refill=7,cost=1 pending=false,refill=7,cost=1 pending=true,refill=7,cost=21
+```
+
+```text
+step 1: in[pending=false, refill=7, cost=1] state[tokens=0]
+   -> out[sent=false] next[tokens=7]  network agrees
+step 2: in[pending=false, refill=7, cost=1] state[tokens=7]
+   -> out[sent=false] next[tokens=14]  network agrees
+step 3: in[pending=true, refill=6, cost=20] state[tokens=14]
+   -> out[sent=true] next[tokens=0]  network agrees
+step 4: in[pending=false, refill=7, cost=1] state[tokens=0]
+   -> out[sent=false] next[tokens=7]  network agrees
+step 5: in[pending=false, refill=7, cost=1] state[tokens=7]
+   -> out[sent=false] next[tokens=14]  network agrees
+step 6: in[pending=true, refill=7, cost=21] state[tokens=14]
+   -> out[sent=false] next[tokens=20]  network agrees
+```
+
+</details>
+
+<details>
+<summary>axle_load_ticket · 5/5 일치</summary>
+
+①·⑤ 합계와 등록 한도가 같아 통과했다. ② 실측 60,000kg은 40,000kg으로 표시됐고 초과량 20,000kg은 그대로 기록됐다.
+
+```powershell
+.venv/Scripts/python -m ganglion run benchmarks/problems/axle_load_ticket/axle_load_ticket.gn front=15000,rear=15000,legal_total=30000 front=30000,rear=30000,legal_total=40000 front=10000,rear=8000,legal_total=17000 front=8000,rear=10000,legal_total=20000 front=20000,rear=20000,legal_total=40000
+```
+
+```text
+step 1: in[front=15000, rear=15000, legal_total=30000] state[]
+   -> out[printed_total=30000, excess=0, pass=true] next[]  network agrees
+step 2: in[front=30000, rear=30000, legal_total=40000] state[]
+   -> out[printed_total=40000, excess=20000, pass=false] next[]  network agrees
+step 3: in[front=10000, rear=8000, legal_total=17000] state[]
+   -> out[printed_total=18000, excess=1000, pass=false] next[]  network agrees
+step 4: in[front=8000, rear=10000, legal_total=20000] state[]
+   -> out[printed_total=18000, excess=0, pass=true] next[]  network agrees
+step 5: in[front=20000, rear=20000, legal_total=40000] state[]
+   -> out[printed_total=40000, excess=0, pass=true] next[]  network agrees
+```
+
+</details>
+
+<details>
+<summary>margin_collateral · 5/5 일치</summary>
+
+① 인정액과 요구액이 같아 미알림, ② 1단위 미달로 알림, ③ 부족액 30,000 → 표시 10,000을 확인했다.
+
+```powershell
+.venv/Scripts/python -m ganglion run benchmarks/problems/margin_collateral/margin_collateral.gn collateral_lots=20000,required_units=40000 collateral_lots=20000,required_units=40001 collateral_lots=10000,required_units=50000 collateral_lots=20000,required_units=39999 collateral_lots=0,required_units=0
+```
+
+```text
+step 1: in[collateral_lots=20000, required_units=40000] state[]
+   -> out[notify=false, shortfall_display=0] next[]  network agrees
+step 2: in[collateral_lots=20000, required_units=40001] state[]
+   -> out[notify=true, shortfall_display=1] next[]  network agrees
+step 3: in[collateral_lots=10000, required_units=50000] state[]
+   -> out[notify=true, shortfall_display=10000] next[]  network agrees
+step 4: in[collateral_lots=20000, required_units=39999] state[]
+   -> out[notify=false, shortfall_display=0] next[]  network agrees
+step 5: in[collateral_lots=0, required_units=0] state[]
+   -> out[notify=false, shortfall_display=0] next[]  network agrees
+```
+
+</details>
+
+<details>
+<summary>noise_dose_log · 6/6 일치</summary>
+
+②·③ 누적량과 한도가 같은 틱에 알림이 켜졌고 ④ 누적 80 → 60, ⑤ 초기화가 측정값보다 우선함을 확인했다.
+
+```powershell
+.venv/Scripts/python -m ganglion run benchmarks/problems/noise_dose_log/noise_dose_log.gn reset=false,dose=20,allowance=40 reset=false,dose=20,allowance=40 reset=false,dose=20,allowance=60 reset=false,dose=20,allowance=60 reset=true,dose=10,allowance=25 reset=false,dose=0,allowance=1
+```
+
+```text
+step 1: in[reset=false, dose=20, allowance=40] state[total=0]
+   -> out[alert=false, remaining=20] next[total=20]  network agrees
+step 2: in[reset=false, dose=20, allowance=40] state[total=20]
+   -> out[alert=true, remaining=0] next[total=40]  network agrees
+step 3: in[reset=false, dose=20, allowance=60] state[total=40]
+   -> out[alert=true, remaining=0] next[total=60]  network agrees
+step 4: in[reset=false, dose=20, allowance=60] state[total=60]
+   -> out[alert=true, remaining=0] next[total=60]  network agrees
+step 5: in[reset=true, dose=10, allowance=25] state[total=60]
+   -> out[alert=false, remaining=25] next[total=0]  network agrees
+step 6: in[reset=false, dose=0, allowance=1] state[total=0]
+   -> out[alert=false, remaining=1] next[total=0]  network agrees
+```
+
+</details>
+
+<details>
+<summary>cold_chain_handoff · 6/6 일치</summary>
+
+① 온도와 허용치가 같은 틱에 노출 0, ④ 초과도·분 39 → 30과 인수 보류, ⑤ 보류 유지와 ⑥ 초기화를 확인했다.
+
+```powershell
+.venv/Scripts/python -m ganglion run benchmarks/problems/cold_chain_handoff/cold_chain_handoff.gn restart=false,temp=4,limit_temp=4 restart=false,temp=15,limit_temp=2 restart=false,temp=15,limit_temp=2 restart=false,temp=15,limit_temp=2 restart=false,temp=0,limit_temp=2 restart=true,temp=15,limit_temp=2
+```
+
+```text
+step 1: in[restart=false, temp=4, limit_temp=4] state[exposure=0, age=0]
+   -> out[hold=false] next[exposure=0, age=1]  network agrees
+step 2: in[restart=false, temp=15, limit_temp=2] state[exposure=0, age=1]
+   -> out[hold=false] next[exposure=13, age=2]  network agrees
+step 3: in[restart=false, temp=15, limit_temp=2] state[exposure=13, age=2]
+   -> out[hold=false] next[exposure=26, age=3]  network agrees
+step 4: in[restart=false, temp=15, limit_temp=2] state[exposure=26, age=3]
+   -> out[hold=true] next[exposure=30, age=4]  network agrees
+step 5: in[restart=false, temp=0, limit_temp=2] state[exposure=30, age=4]
+   -> out[hold=true] next[exposure=30, age=5]  network agrees
+step 6: in[restart=true, temp=15, limit_temp=2] state[exposure=30, age=5]
+   -> out[hold=false] next[exposure=0, age=0]  network agrees
+```
+
+</details>
+
+### 3차 후속 조치 (사람 + Claude)
+- D(버그) 0건 확인. 12문제 모두 양쪽 컴파일러 검증 통과, 최적화 컴파일러가 뉴런을 크게 줄였다(기존 435 → 최적화 182, 12문제 합, 약 58%).
+- **`shrink` 300초 초과 9건 → 대응.** 정확 탐색이 은닉 크기마다 최대 120초를 써서 크기 10개면 20분까지 걸렸다.
+  `shrink --budget 초`(기본 600)를 추가해 2~4단계 전체 시간을 제한하고, 그때까지 찾은 가장 작은 망을 남긴다.
+  예: `telemetry_bucket`을 `--budget 120`으로 122초에 끝냄(14개, 전수 검증).
+- **`axle_load_ticket`의 `verify --plain` 108초**: 단독 실행에서는 0.7~6.3초였다. 여러 명령을 함께 돌릴 때 CP-SAT(8 워커)가 CPU를 나눠 쓰며 느려진 것으로 본다.

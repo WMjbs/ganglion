@@ -1,0 +1,17 @@
+ganglion stock_reservation
+input event : {inspect, receive, reserve, cancel, ship}
+input units : int[1..20]
+state stock : int[0..20] = 0
+state held : int[0..20] = 0
+output accepted : bool = false
+output available : int[0..9] = 0
+
+rule event == receive && stock + units > 20 -> available = stock - held
+rule event == receive                        -> accepted = true, stock = stock + units, available = stock + units - held
+rule event == reserve && units > stock - held -> available = stock - held
+rule event == reserve                         -> accepted = true, held = held + units, available = stock - held - units
+rule event == cancel && units > held -> available = stock - held
+rule event == cancel                  -> accepted = true, held = held - units, available = stock - held + units
+rule event == ship && (units > held || units > stock) -> available = stock - held
+rule event == ship -> accepted = true, held = held - units, stock = stock - units, available = stock - held
+else               -> available = stock - held

@@ -1,0 +1,11 @@
+ganglion arena_shield
+input event : {idle, hit, recharge}
+input amount : int[0..12]
+state energy : int[0..12] = 12
+state cooldown : int[0..4] = 0
+output damage : int[0..12] = 0
+
+rule event == hit && amount <= energy -> energy = energy - amount, cooldown = 4
+rule event == hit                     -> damage = amount - energy, energy = 0, cooldown = 4
+rule event == recharge && cooldown == 0 -> energy = energy + amount
+else                                    -> cooldown = cooldown - 1

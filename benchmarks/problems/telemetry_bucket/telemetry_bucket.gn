@@ -1,0 +1,11 @@
+ganglion telemetry_bucket
+input pending : bool
+input refill : int[0..7]
+input cost : int[1..24]
+state tokens : int[0..20] = 0
+output sent : bool = false
+
+rule tokens + refill > 20 && pending && cost <= 20 -> tokens = 20 - cost, sent = true
+rule tokens + refill > 20                           -> tokens = tokens + refill
+rule pending && tokens + refill >= cost            -> tokens = tokens + refill - cost, sent = true
+else                                               -> tokens = tokens + refill

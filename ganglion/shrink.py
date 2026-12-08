@@ -210,7 +210,8 @@ def _weight_ladder(max_weight: int) -> list:
 
 
 def search(prog: Program, cs: CaseSet, max_neurons: int, max_weight: int = 100,
-           time_limit: float = 60.0, seed: int = 0, log=print, start: int = 1, w2: int = 1) -> SearchResult:
+           time_limit: float = 60.0, seed: int = 0, log=print, start: int = 1, w2: int = 1,
+           deadline: float = None) -> SearchResult:
     """Smallest 1-hidden-layer network, trying n = 1, 2, ... and, for each n,
     weight bounds M = 1, 2, 4, ... so small (readable) weights are found first.
 
@@ -234,7 +235,12 @@ def search(prog: Program, cs: CaseSet, max_neurons: int, max_weight: int = 100,
     used = sorted(set(seed_set))
 
     result = SearchResult()
+    full_limit = time_limit
     for n in range(max(1, start), max_neurons + 1):
+        time_limit = full_limit if deadline is None else min(full_limit, deadline - time.time())
+        if time_limit < 1:
+            log(f"  n={n}: time budget used up")
+            break
         t0, rounds, status, proven_M = time.time(), 0, "timeout", 0
         ladder = _weight_ladder(max_weight)
         for li, M in enumerate(ladder):

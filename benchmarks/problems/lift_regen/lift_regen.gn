@@ -1,0 +1,11 @@
+ganglion lift_regen
+input recovered : int[0..20000]
+input demand : int[0..20000]
+state stored : int[0..60000] = 0
+output grid : int[0..20000] = 0
+output dissipated : int[0..20000] = 0
+
+rule stored + recovered < demand         -> stored = 0, grid = demand - recovered - stored
+rule stored + recovered - demand > 60000 -> stored = stored + recovered - demand, dissipated = stored + recovered - demand - 60000
+rule recovered == demand                 -> grid = 0
+else                                     -> stored = stored + recovered - demand

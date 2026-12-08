@@ -1,0 +1,11 @@
+ganglion arcade_combo
+input event : {idle, note}
+input error_frames : int[0..6]
+input tolerance : int[0..6]
+state combo : int[0..8] = 0
+output points : int[0..30] = 0
+
+rule event == note && error_frames > tolerance  -> combo = 0
+rule event == note && error_frames == tolerance -> combo = combo + 2, points = 5*combo + 5
+rule event == note                             -> combo = combo + 2, points = 5*combo + 10
+else                                           -> points = 0
