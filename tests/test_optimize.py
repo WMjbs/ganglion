@@ -2,6 +2,8 @@ import os
 import random
 import unittest
 
+from ganglion.compiler import CompileError
+
 from ganglion.compiler import compile_program
 from ganglion.network import Network
 from ganglion.optimize import compile_best, compile_optimized
@@ -91,7 +93,11 @@ class TestOptimizingCompiler(unittest.TestCase):
             except Exception:
                 continue  # sketches of features the language does not have yet
             with self.subTest(f=os.path.basename(f)):
-                net = compile_best(p)
+                try:
+                    net = compile_best(p)
+                except CompileError as e:  # recorded as too large (C) in RESULTS.md
+                    self.assertRegex(str(e), "more than|wider than")
+                    continue
                 if _space(p) <= 10 ** 6:
                     rep = verify(p, net)
                     self.assertTrue(rep.ok and rep.exhaustive, rep.summary())

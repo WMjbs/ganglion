@@ -1,0 +1,14 @@
+// Extend the original face value of four units per lot to product-specific
+// recognition rates of 0.00%..100.00%, in basis points. Round the total
+// recognized amount to the nearest whole settlement unit, with ties upward.
+// Smaller book: at most 10 lots, 10005 required units, rates 52.49% and 52.50%.
+ganglion margin_collateral_v3_small
+
+input collateral_lots : int[0..10]
+input required_units : int[0..10005]
+input recognition_bp : int[5249..5250]
+output notify : bool = false
+output shortfall_display : int[0..10000] = 0
+
+rule required_units > (4*collateral_lots*recognition_bp + 5000) / 10000 -> notify = true, shortfall_display = required_units - (4*collateral_lots*recognition_bp + 5000) / 10000
+else -> notify = false

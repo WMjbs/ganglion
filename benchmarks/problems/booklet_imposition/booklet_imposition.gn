@@ -1,0 +1,9 @@
+ganglion booklet_imposition
+
+input pages : int[1..384]
+output sheets : int[0..96] = 0
+output tray_sheets : int[0..40] = 0
+output refill : bool = false
+
+rule (pages + 3) / 4 > 40 -> sheets = (pages + 3) / 4, tray_sheets = (pages + 3) / 4, refill = true
+else -> sheets = (pages + 3) / 4, tray_sheets = (pages + 3) / 4

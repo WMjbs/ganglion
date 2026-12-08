@@ -179,6 +179,15 @@ class Builder:
             return bit * lo
         return bit * lo + self.relu(v - lo - (1 - bit) * (hi - lo), label)
 
+    def squash(self, a, label="sum", min_terms: int = 3) -> Aff:
+        """An integer signal built from many neurons, as ONE neuron ReLU(a - lo) + lo (one level up),
+        so later layers relay one unit instead of every part."""
+        a = _aff(a)
+        if len(a.t) < min_terms:
+            return a
+        lo, _ = self.bounds(a)
+        return self.relu(a - lo, label) + lo
+
     def MULCLAMP(self, bit, v, L: int, H: int, label="mul") -> Aff:
         """bit * min(max(v, L), H) in at most two neurons:
         bit*L + ReLU(v - L - M1(1 - bit)) - ReLU(v - H - M2(1 - bit)),  M1 = hi - L, M2 = hi - H."""
@@ -282,6 +291,7 @@ def compile_program(prog: Program) -> Network:
         for k in range(ty.lo + 1, ty.hi + 1):
             gate = B.relu(Y * -1 + k, f"{y}<{k}")          # 0 when y >= k, >= 1 otherwise
             out = out + B.relu(xs - gate * M, f"{x}*[{y}>={k}]")
+        out = B.squash(out, f"{a}*{b}")
         prods[(a, b)] = out
         return out
 
@@ -298,6 +308,7 @@ def compile_program(prog: Program) -> Network:
         out = Aff(c=lo // d)
         for c in steps:
             out = out + B.GE(t, c, lo, hi, f"/{d}")
+        out = B.squash(out, f"/{d}")
         prods[key] = out
         return out
 

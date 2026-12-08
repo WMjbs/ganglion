@@ -1,0 +1,16 @@
+// NEEDS: length_cm * width_cm * height_cm (three variables in one product).
+// The intake service supplies base_cm2 = length_cm * width_cm for sides 1..200 cm.
+// Both weight roundings and the surcharge are computed within this program.
+// Smaller intake: 20 x 20 cm base, 25 cm height, 3000 g maximum.
+ganglion parcel_volume_tariff_v3_small
+
+input base_cm2 : int[1..400]
+input height_cm : int[1..25]
+input measured_g : int[1..3000]
+input remote : bool
+output fee_won : int[0..1120600] = 0
+
+rule (base_cm2*height_cm + 4999) / 5000 >= (measured_g + 999) / 1000 && remote -> fee_won = 700*((base_cm2*height_cm + 4999) / 5000) + 600
+rule (base_cm2*height_cm + 4999) / 5000 >= (measured_g + 999) / 1000 -> fee_won = 700*((base_cm2*height_cm + 4999) / 5000)
+rule remote -> fee_won = 700*((measured_g + 999) / 1000) + 600
+else -> fee_won = 700*((measured_g + 999) / 1000)

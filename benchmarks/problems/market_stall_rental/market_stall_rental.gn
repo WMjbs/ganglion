@@ -1,0 +1,8 @@
+ganglion market_stall_rental
+
+input stalls : int[1..12]
+input rent_per_stall : int[10000..45000]
+output fee_won : int[0..540000] = 0
+output deposit_won : int[0..100000] = 0
+
+else -> fee_won = stalls*rent_per_stall, deposit_won = stalls*rent_per_stall

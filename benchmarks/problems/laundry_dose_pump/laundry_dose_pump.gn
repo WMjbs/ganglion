@@ -1,0 +1,9 @@
+ganglion laundry_dose_pump
+
+input load_decikg : int[5..150]
+input ml_per_kg : int[3..12]
+output pump_ml : int[0..150] = 0
+output top_up : bool = false
+
+rule (load_decikg*ml_per_kg + 9) / 10 > 150 -> pump_ml = (load_decikg*ml_per_kg + 9) / 10, top_up = true
+else -> pump_ml = (load_decikg*ml_per_kg + 9) / 10

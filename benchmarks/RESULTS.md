@@ -1191,3 +1191,188 @@ step 6: in[restart=true, temp=15, limit_temp=2] state[exposure=30, age=5]
   `shrink --budget 초`(기본 600)를 추가해 2~4단계 전체 시간을 제한하고, 그때까지 찾은 가장 작은 망을 남긴다.
   예: `telemetry_bucket`을 `--budget 120`으로 122초에 끝냄(14개, 전수 검증).
 - **`axle_load_ticket`의 `verify --plain` 108초**: 단독 실행에서는 0.7~6.3초였다. 여러 명령을 함께 돌릴 때 CP-SAT(8 워커)가 CPU를 나눠 쓰며 느려진 것으로 본다.
+
+
+## 4차: 곱셈·나눗셈 (TASK4)
+
+경우의 수는 선언된 입력과 상태 값의 조합이다. 층은 `plan`의 은닉층 개수와 층별 폭이다. 시간은 명령을 하나씩 실행한 벽시계 초이며, `compile --plain` → `verify --plain` / `verify` → `plan` 순이다. 곱과 나눗셈을 쓰는 모델은 기본 검증 경로에서도 기존 컴파일러의 망을 사용한다.
+
+| 문제 | 새/다시 | 분류 | 쓴 기능 | 남은 부족 기능 | 경우의 수 | 기존 뉴런 | 층 | 검증 | 시간(compile / verify / plan) | 시나리오 |
+|---|---|---|---|---|---|---|---|---|---|---|
+| [`parcel_volume_tariff_v3`](problems/parcel_volume_tariff/parcel_volume_tariff_v3.gn) | 다시 | C | 변수 곱, 두 중량 올림, 최댓값 비교 | 세 변수 곱 (바닥 면적은 접수 시스템에서 계산) | 480,000,000,000 | — | — | 컴파일 오류 / 컴파일 오류 | 0.219 / (0.219 / 0.203) / 10.390 | 0/5 (컴파일 오류) |
+| [`parcel_volume_tariff_v3_small`](problems/parcel_volume_tariff/parcel_volume_tariff_v3_small.gn) | 축소 | B' | 변수 곱, 두 중량 올림, 최댓값 비교 | 세 변수 곱 (바닥 면적 입력으로 우회) | 60,000,000 | 107 | 7 (31+31+7+9+10+11+8) | `VERIFIED (symbolic)` / `VERIFIED (symbolic)` | 0.203 / (0.922 / 0.906) / 9.188 | 6/6 `network agrees` |
+| [`margin_collateral_v3`](problems/margin_collateral/margin_collateral_v3.gn) | 다시 | C | 변동 인정률 곱, 정수 반올림, 부족액 포화 | — | 18,002,700,100,001 | — | — | 컴파일 오류 / 컴파일 오류 | 0.219 / (0.188 / 0.218) / 7.000 | 0/6 (컴파일 오류) |
+| [`margin_collateral_v3_small`](problems/margin_collateral/margin_collateral_v3_small.gn) | 축소 | A | 변동 인정률 곱, 정수 반올림, 부족액 포화 | — | 220,132 | 98 | 5 (3+3+43+45+4) | `VERIFIED` / `VERIFIED` | 0.234 / (3.078 / 3.062) / 4.766 | 6/6 `network agrees` |
+| [`cold_chain_handoff_v3`](problems/cold_chain_handoff/cold_chain_handoff_v3.gn) | 다시 | A | 온도차 × 가변 시간, 정수 상태 포화 | — | 10,389,960 | 226 | 7 (36+35+37+34+34+34+16) | `VERIFIED (symbolic)` / `VERIFIED (symbolic)` | 0.203 / (1.594 / 1.531) / 3.281 | 6/6 `network agrees` |
+| [`laundry_dose_pump`](problems/laundry_dose_pump/laundry_dose_pump.gn) | 새 | A | 무게 × 단위 투입량, 올림, 펌프 상한 | — | 1,460 | 1,103 | 6 (11+11+356+358+361+6) | `VERIFIED` / `VERIFIED` | 0.281 / (0.859 / 0.859) / 0.360 | 6/6 `network agrees` |
+| [`rail_encoder_bin`](problems/rail_encoder_bin/rail_encoder_bin.gn) | 새 | A | 음수 내림, 표시 양끝 포화 | — | 2,501 | 93 | 5 (20+24+21+23+5) | `VERIFIED` / `VERIFIED` | 0.203 / (0.250 / 0.234) / 3.141 | 6/6 `network agrees` |
+| [`market_stall_rental`](problems/market_stall_rental/market_stall_rental.gn) | 새 | A | 수량 × 단가, 보증금 상한 | — | 420,012 | 40 | 3 (13+13+14) | `VERIFIED` / `VERIFIED` | 0.219 / (3.938 / 3.766) / 4.671 | 6/6 `network agrees` |
+| [`booklet_imposition`](problems/booklet_imposition/booklet_imposition.gn) | 새 | A | 장수 올림, 급지함 상한 | — | 384 | 586 | 4 (190+192+196+8) | `VERIFIED` / `VERIFIED` | 0.219 / (0.282 / 0.281) / 0.281 | 6/6 `network agrees` |
+| [`seed_tray_loading`](problems/seed_tray_loading/seed_tray_loading.gn) | 새 | A | 행 × 열, 부족량 비교, 여유분 포화 | — | 423,729 | 107 | 5 (25+25+27+27+3) | `VERIFIED` / `VERIFIED` | 0.203 / (5.063 / 5.062) / 6.141 | 6/6 `network agrees` |
+
+- **D(버그 의심) 0건.** 망을 생성한 8개 파일은 두 검증을 모두 통과했다. 48개 시나리오 스텝에서 `network agrees`를 확인했고 출력과 다음 상태가 수계산과 일치했다.
+- **8문제 기준** A 6개, B 0개, B' 0개, C 2개, D 0개. 별도로 측정한 축소판은 A 1개와 B' 1개다. 배송 요금은 전체 범위 부분 구현도 규모 제한에 걸려 C로 집계했다.
+- **남은 언어 기능** 세 변을 한 항에서 곱하는 기능 1건(배송 요금). 접수 시스템이 원래 1~200cm인 두 변의 곱을 바닥 면적으로 넘긴다. 배송 요금의 경우의 수는 선언된 면적·높이·중량·오지 여부를 기준으로 센 값이다.
+- **5분 제한** 중단된 명령은 0개다. 전체 범위판 2개는 1,000단계 제한에서 컴파일이 중단됐다. 두 파일의 `check`는 통과했고 두 검증, `plan`, `compile --plain`, `run`에서 각각 같은 컴파일 오류를 확인했다.
+- **실행 환경** 연결이 끊긴 `.venv/pyvenv.cfg`의 `home`을 로컬 Python 3.10.15로 임시 연결해 `.venv/Scripts/python`으로 실행했다. 기존 NumPy 2.2.6과 OR-Tools 9.15.6755를 사용했다. 측정 후 설정 원본과 직접 바이트를 비교했고 SHA-256 `D33F48E16BED0ED268B0D6C78859EBED337E3C266C6F91161B12CCAEF97AD3E3`도 일치했다.
+
+### 전체 범위 제한과 축소 범위
+
+- 배송 요금은 바닥 면적 1~40,000cm², 높이 1~200cm, 실측 1~30,000g을 사용한다. 최대 부피 중량 1,600kg까지 몫이 1,599번 바뀐다. 축소판은 바닥 면적 1~400cm², 높이 1~25cm, 실측 1~3,000g을 사용한다.
+  ```text
+  error: division by 5000: 1599 steps (more than 1000)
+  ```
+- 증거금은 묶음의 액면가 4단위와 기존 묶음·요구액 범위를 유지했다. 상품별 인정률은 0~10,000bp로 받아 인정 담보 합계를 정산 단위의 정수로 반올림한다. 축소판은 최대 10묶음, 요구액 최대 10,005단위, 인정률 5,249~5,250bp를 사용한다.
+  ```text
+  error: collateral_lots*recognition_bp: both ranges are wider than 1000 values
+  ```
+- 냉장 운송에서 표본 간격은 1~60분의 정수이며 새 표본 온도를 직전 간격에 적용한다고 가정했다. 온도 초과분에 간격을 곱해 누적하며, 운송 시간과 노출 표시의 기존 한도 20분·30도·분을 유지한다.
+
+### 뉴런이 가장 많은 세 문제
+
+1. **세제 투입기 1,103개** (`11 + 11 + 356 + 358 + 361 + 6`). 투입률 3~12mL/kg의 폭 9를 펼치는 곱은 앞 두 층에 걸친다. 올림 투입량이 2~180mL라서 178개의 몫 경계에 뉴런 356개가 든다. 세 번째 층에서 이 경계를 계산하고, 이후 두 층에서도 계단 신호를 조건·출력까지 중계해 층당 350개 이상이 든다.
+2. **책자 인쇄 586개** (`190 + 192 + 196 + 8`). 1~384쪽에서 용지 장수 1~96이 되는 경계 95개에 첫 층 뉴런 190개가 든다. 다음 두 층은 이 신호를 중계하면서 급지 여부와 규칙 우선순위를 계산한다. 곱 없이도 장수의 범위가 넓어 나눗셈이 망 크기를 좌우했다.
+3. **냉장 운송 226개** (`36 + 35 + 37 + 34 + 34 + 34 + 16`). 시간 범위의 폭은 59지만 각 곱이 펼치는 쪽은 온도 폭 18 또는 허용 온도 폭 6이다. 두 곱의 계단에 직접 필요한 뉴런은 합계 48개다. 이후 층에서 곱을 중계하며 노출·시간 두 상태의 갱신과 포화를 처리한다.
+
+### 내림 나눗셈과 포화
+
+- 배송 중량, 세제량, 인쇄 용지는 각각 분자에 `4999`·`999`, `9`, `3`을 더한 뒤 양의 상수로 내림 나눗셈해 올림했다. 배송 실측 1,000/1,001g은 보정 분자 1,999/2,000이고, 인쇄 4/5쪽은 보정 분자 7/8이라 양쪽 경계를 확인할 수 있다. 배송 요금의 선언 상한은 원래 최대 요금과 같아서 전체 범위에서도 잘릴 요금이 없다.
+- 인정 담보는 분자에 `5000`을 더한 뒤 `10000`으로 나눠 정산 단위의 절반을 위로 반올림했다. 5묶음과 인정률 5,250/5,249bp에서 보정 분자 110,000/109,980은 인정액 11/10이 된다. 부족액은 표시 한도를 적용하기 전에 판정한다.
+- 레일의 음수 위치는 그대로 내림했다. −251, −250, −1mm의 구간 번호는 각각 −2, −1, −1이다. 한계 밖 여부는 표시 번호를 −4~3으로 제한하기 전에 판정한다.
+
+### check와 run 시간
+
+| 파일 | check (초) | run (초) |
+|---|---:|---:|
+| `parcel_volume_tariff_v3.gn` | 0.203 | 0.203 |
+| `parcel_volume_tariff_v3_small.gn` | 0.203 | 0.219 |
+| `margin_collateral_v3.gn` | 0.219 | 0.203 |
+| `margin_collateral_v3_small.gn` | 0.203 | 0.203 |
+| `cold_chain_handoff_v3.gn` | 0.203 | 0.204 |
+| `laundry_dose_pump.gn` | 0.203 | 0.281 |
+| `rail_encoder_bin.gn` | 0.219 | 0.203 |
+| `market_stall_rental.gn` | 0.203 | 0.203 |
+| `booklet_imposition.gn` | 0.203 | 0.234 |
+| `seed_tray_loading.gn` | 0.203 | 0.219 |
+
+### 시나리오 재현
+
+검증이 가능한 판의 기대값은 문제 명세대로 손으로 계산했다. 아래에서 전체 범위판 2개의 기대값은 수계산 결과이며, 해당 `run`은 첫 스텝 전에 컴파일 오류로 종료됐다.
+
+<details>
+<summary>parcel_volume_tariff_v3 · 컴파일 오류</summary>
+
+수계산 요금(원)은 700, 2,000, 1,400, 700, 1,120,600이다.
+
+```powershell
+.venv/Scripts/python -m ganglion run benchmarks/problems/parcel_volume_tariff/parcel_volume_tariff_v3.gn 'base_cm2=200,height_cm=25,measured_g=1000,remote=false' 'base_cm2=200,height_cm=25,measured_g=1001,remote=true' 'base_cm2=385,height_cm=13,measured_g=1000,remote=false' 'base_cm2=1,height_cm=1,measured_g=1,remote=false' 'base_cm2=40000,height_cm=200,measured_g=30000,remote=true'
+```
+
+</details>
+
+<details>
+<summary>parcel_volume_tariff_v3_small · 6/6 일치</summary>
+
+요금(원)은 700, 2,000, 1,400, 700, 2,700, 1,300이다. 1~2스텝은 실측 올림 경계, 1·3스텝은 부피 5,000cm³와 5,005cm³의 차이를 확인한다.
+
+```powershell
+.venv/Scripts/python -m ganglion run benchmarks/problems/parcel_volume_tariff/parcel_volume_tariff_v3_small.gn 'base_cm2=200,height_cm=25,measured_g=1000,remote=false' 'base_cm2=200,height_cm=25,measured_g=1001,remote=true' 'base_cm2=385,height_cm=13,measured_g=1000,remote=false' 'base_cm2=1,height_cm=1,measured_g=1,remote=false' 'base_cm2=400,height_cm=25,measured_g=3000,remote=true' 'base_cm2=1,height_cm=1,measured_g=1000,remote=true'
+```
+
+</details>
+
+<details>
+<summary>margin_collateral_v3 · 컴파일 오류</summary>
+
+수계산 부족액 표시는 0, 1, 0, 10,000, 10,000, 0이고, 보충 요청은 2·4·5스텝이다.
+
+```powershell
+.venv/Scripts/python -m ganglion run benchmarks/problems/margin_collateral/margin_collateral_v3.gn 'collateral_lots=5,required_units=11,recognition_bp=5250' 'collateral_lots=5,required_units=11,recognition_bp=5249' 'collateral_lots=10,required_units=20,recognition_bp=5000' 'collateral_lots=1,required_units=10002,recognition_bp=5000' 'collateral_lots=1,required_units=10003,recognition_bp=5000' 'collateral_lots=30000,required_units=60000,recognition_bp=10000'
+```
+
+</details>
+
+<details>
+<summary>margin_collateral_v3_small · 6/6 일치</summary>
+
+부족액 표시는 0, 1, 0, 10,000, 10,000, 0이고, 보충 요청은 2·4·5스텝이다. 5스텝에서 부족액 10,001이 10,000에 포화된다.
+
+```powershell
+.venv/Scripts/python -m ganglion run benchmarks/problems/margin_collateral/margin_collateral_v3_small.gn 'collateral_lots=5,required_units=11,recognition_bp=5250' 'collateral_lots=5,required_units=11,recognition_bp=5249' 'collateral_lots=10,required_units=21,recognition_bp=5249' 'collateral_lots=1,required_units=10002,recognition_bp=5250' 'collateral_lots=1,required_units=10003,recognition_bp=5250' 'collateral_lots=0,required_units=0,recognition_bp=5249'
+```
+
+</details>
+
+<details>
+<summary>cold_chain_handoff_v3 · 6/6 일치</summary>
+
+노출과 경과(도·분, 분)는 순서대로 (0, 3), (12, 7), (30, 13), (30, 20), (0, 0), (0, 20)이다. 4스텝의 원래 값 (75, 22)는 표시 한도를 넘고, 보류는 3·4·6스텝에 켜진다.
+
+```powershell
+.venv/Scripts/python -m ganglion run benchmarks/problems/cold_chain_handoff/cold_chain_handoff_v3.gn 'restart=false,temp=5,limit_temp=5,elapsed_min=3' 'restart=false,temp=8,limit_temp=5,elapsed_min=4' 'restart=false,temp=8,limit_temp=5,elapsed_min=6' 'restart=false,temp=10,limit_temp=5,elapsed_min=9' 'restart=true,temp=15,limit_temp=2,elapsed_min=60' 'restart=false,temp=-3,limit_temp=2,elapsed_min=20'
+```
+
+</details>
+
+<details>
+<summary>laundry_dose_pump · 6/6 일치</summary>
+
+투입량(mL)은 18, 18, 19, 150, 150, 150이고, 추가 알림은 5·6스텝이다. 1·2스텝의 올림 보정 분자는 180과 189로 각각 배수와 다음 배수보다 1 작은 값이다.
+
+```powershell
+.venv/Scripts/python -m ganglion run benchmarks/problems/laundry_dose_pump/laundry_dose_pump.gn 'load_decikg=19,ml_per_kg=9' 'load_decikg=20,ml_per_kg=9' 'load_decikg=21,ml_per_kg=9' 'load_decikg=125,ml_per_kg=12' 'load_decikg=126,ml_per_kg=12' 'load_decikg=150,ml_per_kg=12'
+```
+
+</details>
+
+<details>
+<summary>rail_encoder_bin · 6/6 일치</summary>
+
+표시 구간은 −2, −1, −1, 0, −4, 3이다. −251mm와 −250mm에서 내림 경계를 확인했으며, 5·6스텝에서 범위 밖 표시와 양끝 포화를 확인했다.
+
+```powershell
+.venv/Scripts/python -m ganglion run benchmarks/problems/rail_encoder_bin/rail_encoder_bin.gn 'offset_mm=-251' 'offset_mm=-250' 'offset_mm=-1' 'offset_mm=0' 'offset_mm=-1001' 'offset_mm=1000'
+```
+
+</details>
+
+<details>
+<summary>market_stall_rental · 6/6 일치</summary>
+
+총액(원)은 10,000, 90,000, 99,999, 100,000, 100,002, 540,000이다. 보증금(원)은 10,000, 90,000, 99,999, 100,000, 100,000, 100,000이다.
+
+```powershell
+.venv/Scripts/python -m ganglion run benchmarks/problems/market_stall_rental/market_stall_rental.gn 'stalls=1,rent_per_stall=10000' 'stalls=2,rent_per_stall=45000' 'stalls=3,rent_per_stall=33333' 'stalls=4,rent_per_stall=25000' 'stalls=3,rent_per_stall=33334' 'stalls=12,rent_per_stall=45000'
+```
+
+</details>
+
+<details>
+<summary>booklet_imposition · 6/6 일치</summary>
+
+전체 장수는 1, 1, 2, 40, 41, 96이고 급지함 배정은 1, 1, 2, 40, 40, 40이다. 추가 급지 표시는 5·6스텝에 켜진다.
+
+```powershell
+.venv/Scripts/python -m ganglion run benchmarks/problems/booklet_imposition/booklet_imposition.gn 'pages=1' 'pages=4' 'pages=5' 'pages=160' 'pages=161' 'pages=384'
+```
+
+</details>
+
+<details>
+<summary>seed_tray_loading · 6/6 일치</summary>
+
+부족량은 1, 0, 0, 0, 676, 0이고 여유량 표시는 0, 0, 99, 99, 0, 99다. 4·6스텝의 여유량 100과 124는 99에 포화된다.
+
+```powershell
+.venv/Scripts/python -m ganglion run benchmarks/problems/seed_tray_loading/seed_tray_loading.gn 'rows=4,columns=4,seeds=15' 'rows=4,columns=4,seeds=16' 'rows=4,columns=4,seeds=115' 'rows=4,columns=4,seeds=116' 'rows=26,columns=26,seeds=0' 'rows=26,columns=26,seeds=800'
+```
+
+</details>
+
+### 4차 후속 조치 (사람 + Claude)
+- D(버그) 0건 확인. 남은 부족 기능은 세 변수 곱 1건.
+- **망이 지나치게 컸던 원인 → 수정.** 곱·나눗셈의 결과는 정수 하나인데, 그것을 이루는 계단 뉴런 수백 개를 뒤 층으로 하나씩 중계하고 있었다
+  (Codex 분석: 세제 투입기 층마다 350개 이상). 여러 뉴런의 합을 뉴런 하나 `ReLU(q − lo) + lo`로 묶어 넘기도록 바꿨다(`Builder.squash`).
+  기존 컴파일러 뉴런 수: 세제 투입기 1,103 → 395, 책자 인쇄 586 → 209, 냉장 운송 226 → 141, 모종판 107 → 63,
+  증거금 축소판 98 → 59, 배송 요금 축소판 107 → 95, 엔코더 93 → 37, 시장 임대 40 → 29. 모두 검증 통과.
+- 전체 범위판 2개(1,000단계 초과 컴파일 오류)는 벤치마크 테스트에서 "규모 한도"로 인정하도록 했다.

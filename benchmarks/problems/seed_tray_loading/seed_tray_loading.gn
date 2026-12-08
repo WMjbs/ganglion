@@ -1,0 +1,10 @@
+ganglion seed_tray_loading
+
+input rows : int[4..26]
+input columns : int[4..26]
+input seeds : int[0..800]
+output shortfall : int[0..676] = 0
+output spare_display : int[0..99] = 0
+
+rule seeds < rows*columns -> shortfall = rows*columns - seeds
+else -> spare_display = seeds - rows*columns

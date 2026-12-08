@@ -1,0 +1,17 @@
+// The transport logger reports elapsed whole minutes between samples (1..60).
+// Attribute each interval to the newly reported temperature, as in the one-minute model.
+ganglion cold_chain_handoff_v3
+
+input restart : bool
+input temp : int[-3..15]
+input limit_temp : int[2..8]
+input elapsed_min : int[1..60]
+state exposure : int[0..30] = 0
+state age : int[0..20] = 0
+output hold : bool = false
+
+rule restart -> exposure = 0, age = 0
+rule temp > limit_temp && (exposure + temp*elapsed_min - limit_temp*elapsed_min >= 30 || age + elapsed_min >= 20) -> exposure = exposure + temp*elapsed_min - limit_temp*elapsed_min, age = age + elapsed_min, hold = true
+rule temp > limit_temp -> exposure = exposure + temp*elapsed_min - limit_temp*elapsed_min, age = age + elapsed_min
+rule age + elapsed_min >= 20 || exposure == 30 -> age = age + elapsed_min, hold = true
+else -> age = age + elapsed_min

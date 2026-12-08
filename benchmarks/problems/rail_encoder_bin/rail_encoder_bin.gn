@@ -1,0 +1,8 @@
+ganglion rail_encoder_bin
+
+input offset_mm : int[-1250..1250]
+output display_bin : int[-4..3] = 0
+output outside : bool = false
+
+rule offset_mm / 250 < -4 || offset_mm / 250 > 3 -> display_bin = offset_mm / 250, outside = true
+else -> display_bin = offset_mm / 250
