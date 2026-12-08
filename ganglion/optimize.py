@@ -18,7 +18,11 @@ Pipeline
   5. Layer 2: one neuron per cube,  ReLU(1 - sum of its zero tests)   (inhibitor trick).
      Output = integer combination of cubes.
   If no cube contains an int threshold, step 4 is skipped: each cube is a single neuron
-  ReLU(1 - sum of bool tests) on the inputs (one hidden layer).
+  ReLU(1 - sum of bool tests) on the inputs (one hidden layer).  If every cube has at most one
+  threshold, a one-layer form with two neurons per threshold cube is built too (the smaller wins).
+  Arithmetic: linear conditions are literals [sum a x >= c] like thresholds; an assigned expression
+  (or a kept int state) adds product neurons  cube * clamp(v) = B*cube + ReLU(v - B - (M-B)*S) - ...
+  next to the cube neurons (see `products`).
 
 Every network produced here must still pass `verify`; nothing in this file is trusted on its own.
 """
@@ -33,7 +37,7 @@ from typing import Optional
 
 import numpy as np
 
-from .ast import And, BoolT, Cmp, EnumT, IntT, LinCmp, Not, Or, Program, Ref
+from .ast import And, BoolT, Cmp, EnumT, IntT, LinCmp, LinExpr, Not, Or, Program, Ref, lin_range
 from .codec import input_labels, output_labels
 from .compiler import CompileError
 from .network import Layer, Network
@@ -83,6 +87,7 @@ def _items(p):
 # ("or", frozenset{A, B}):   A or B  (A, B atomic; at most one int threshold)
 # ("sh", x, "lt", c, B, d):  x < c + d*[B]     ("sh", x, "ge", c, B, d):  x >= c - d*[B]
 #                            a threshold that moves when the bool/enum literal B holds
+# ("lin", ((x, a), ...), c): sum a*x >= c   (linear condition over int variables)
 
 
 def neg(L):
@@ -100,6 +105,8 @@ def neg(L):
     if k == "sh":
         _, x, op, c, B, d = L
         return ("sh", x, "ge", c + d, neg(B), d) if op == "lt" else ("sh", x, "lt", c - d, neg(B), d)
+    if k == "lin":  # not (sum a x >= c)  <=>  sum (-a) x >= 1 - c
+        return ("lin", tuple((n, -a) for n, a in L[1]), 1 - L[2])
     raise ValueError("composite literal has no atomic negation")
 
 
@@ -109,7 +116,7 @@ def is_threshold(L) -> bool:
 
 def thr_like(L) -> bool:
     """Literal whose zero test reads an int variable (at most one per layer-1 neuron)."""
-    return L[0] in ("ge", "lt", "sh")
+    return L[0] in ("ge", "lt", "sh", "lin")
 
 
 def has_threshold(L) -> bool:
@@ -132,7 +139,7 @@ class Algebra:
 
     def _norm(self, lits) -> Optional[frozenset]:
         lo, hi = {}, {}   # int var -> tightest x >= lo, x < hi
-        bools, eqs, nes, ors = {}, {}, defaultdict(set), set()
+        bools, eqs, nes, ors, lins = {}, {}, defaultdict(set), set(), set()
         lits = set(lits)
         for L in [L for L in lits if L[0] == "sh"]:  # B decided by the cube -> plain threshold
             _, x, op, c, B, d = L
@@ -158,6 +165,8 @@ class Algebra:
                 nes[L[1]].add(L[2])
             elif k == "sh":
                 ors.add(L)
+            elif k == "lin":
+                lins.add(L)
             else:
                 ors.add(L)
         out = set()
@@ -170,6 +179,19 @@ class Algebra:
                 out.add(("ge", x, a))
             if b <= t.hi:
                 out.add(("lt", x, b))
+        for L in lins:  # sum a x >= c over the box the cube leaves for each variable
+            if neg(L) in lins:
+                return None
+            mn = mx = 0
+            for x, a in L[1]:
+                t = self.types[x]
+                xa, xb = max(lo.get(x, t.lo), t.lo), min(hi.get(x, t.hi + 1), t.hi + 1) - 1
+                mn += min(a * xa, a * xb)
+                mx += max(a * xa, a * xb)
+            if mx < L[2]:
+                return None
+            if mn < L[2]:
+                out.add(L)
         out |= {("b", x, v) for x, v in bools.items()}
         for x in set(eqs) | set(nes):
             vals = self.types[x].values
@@ -269,6 +291,12 @@ class Algebra:
                 q = self.cond(x)
                 p = self.add(p, q, self.scale(self.mul(p, q), -1))
             return self.simplify(p)
+        if isinstance(e, LinCmp):
+            ge = ("lin", e.terms, e.const)
+            if e.op == ">=":
+                return self.lit(ge)
+            eq = self.lit(ge, neg(("lin", e.terms, e.const + 1)))
+            return eq if e.op == "==" else self.simplify(self.one_minus(eq))
         assert isinstance(e, Cmp)
         t, x, c, op = self.types[e.name], e.name, e.value, e.op
         if isinstance(t, BoolT):
@@ -588,13 +616,44 @@ def rule_chain(prog: Program, alg: Algebra, shift: bool = False):
     return out
 
 
+def _prod_spec(x, t: IntT, types: dict, glob: Optional[dict] = None, rng: Optional[tuple] = None):
+    """How cube * clamp(x, t.lo, t.hi) is built for a LinExpr x; `types` = variable ranges inside the cube,
+    `glob` = ranges everywhere (default: the same):
+      ("const", k)               the clamped value is k everywhere in the cube
+      ("prod", B, M, H, upper)   cube*clamp(x) = B*cube + ReLU(x - B - (M - B)*S) - [upper] ReLU(x - H - (M - H)*S)
+                                 S = sum of the cube's zero tests (0 inside the cube, >= 1 outside);
+                                 M = max of x everywhere, so both ReLUs are off outside the cube.
+    B (the part that stays in the cube polynomial) is 0 whenever possible, so no cube neuron is needed."""
+    lo, hi = rng if rng is not None else lin_range(x.terms, x.const, types)
+    if hi <= t.lo or lo == hi:
+        return ("const", max(t.lo, min(t.hi, lo)))
+    if lo >= t.hi:
+        return ("const", t.hi)
+    M = lin_range(x.terms, x.const, glob)[1] if glob else hi
+    B = t.lo if lo < t.lo else (0 if lo >= 0 else lo)
+    return ("prod", B, max(M, B + 1), t.hi, hi > t.hi)
+
+
+def _keep(name: str) -> LinExpr:
+    return LinExpr(((name, 1),), 0)
+
+
+def _int_value(x, t, types):
+    """Contribution of an assigned value to the cube polynomial of an int unit."""
+    if isinstance(x, LinExpr):
+        sp = _prod_spec(x, t, types)
+        return sp[1]
+    return x
+
+
 def _units_from(prog: Program, alg: Algebra, fires, fin):
-    """Output units from fire polynomials [(poly, assigns)]."""
+    """Output units from fire polynomials [(poly, assigns)].  For int units the polynomial holds the
+    constant part only; assigned expressions and kept int states add product neurons (`products`)."""
     units = []
     for v in prog.outputs:
         t = v.type
         if isinstance(t, IntT):
-            p = alg.add(*[alg.scale(f, a.get(v.name, v.default)) for f, a in fires])
+            p = alg.add(*[alg.scale(f, _int_value(a.get(v.name, v.default), t, alg.types)) for f, a in fires])
             units.append(("int", fin(p)))
             continue
         vals = t.values if isinstance(t, EnumT) else [True]
@@ -608,7 +667,9 @@ def _units_from(prog: Program, alg: Algebra, fires, fin):
     for v in prog.states:
         t = v.type
         if isinstance(t, IntT):
-            raise CompileError(f"state {v.name}: int states are not supported yet (use bool or an enum)")
+            p = alg.add(*[alg.scale(f, _int_value(a.get(v.name, _keep(v.name)), t, alg.types)) for f, a in fires])
+            units.append(("int", fin(p)))
+            continue
         vals = t.values if isinstance(t, EnumT) else [True]
         for val in vals:
             cur = alg.lit(("eq", v.name, val)) if isinstance(t, EnumT) else alg.lit(("b", v.name, True))
@@ -622,6 +683,167 @@ def _units_from(prog: Program, alg: Algebra, fires, fin):
                     zero.append(alg.mul(f, alg.one_minus(cur)))
             units.append(("bit", fin(alg.add(*one)), fin(alg.add(*zero))))
     return units
+
+
+def products(prog: Program, alg: Algebra, joint: bool = True):
+    """Product terms [(unit index, cube, coef, LinExpr, spec)] and constant parts [(unit, cube, coef, None,
+    None)]: for every int unit, the regions where an expression is assigned (or an int state is kept)
+    times the clamped value.  Each region may be written as R or 1 - (complement of R), with or without
+    enum expansion; the combination with the fewest neurons after merging per cube wins."""
+    fires = [(f, a) for f, a, _, _ in rule_chain(prog, alg, shift=True)]
+    out, unit = [], 0
+    for v in prog.outputs + prog.states:
+        t = v.type
+        if not isinstance(t, IntT):
+            unit += len(t.values) if isinstance(t, EnumT) else 1
+            continue
+        fallback = v.default if v in prog.outputs else _keep(v.name)
+        regions = {}
+        for f, a in fires:
+            x = a.get(v.name, fallback)
+            if isinstance(x, LinExpr) and _prod_spec(x, t, alg.types)[0] == "prod":
+                regions[x] = alg.add(regions.get(x, {}), f)
+        options = []
+        for x in sorted(regions, key=repr):
+            R = alg.simplify(regions[x], shift=True, diff=True)
+            C = alg.simplify(alg.one_minus(R), shift=True, diff=True)
+            cands = [R, _expand_enums(alg, R)]
+            cands += [alg.add(alg.const(1), alg.scale(q, -1)) for q in (C, _expand_enums(alg, C))]
+            uniq = []
+            for q in cands:
+                if q not in uniq:
+                    uniq.append(q)
+            options.append([(x, q) for q in uniq])
+        if not joint:  # each region on its own: fewest neurons for that region alone
+            pick = []
+            for opts in options:
+                def alone(o):
+                    per = defaultdict(list)
+                    for cube, coef in _items(o[1]):
+                        per[cube].append((coef, o[0], t))
+                    ts = _merge_cubes(alg, unit, per)
+                    return (sum((1 + e[4][4]) if e[3] is not None else (1 if e[1] else 0) for e in ts),
+                            len(o[1]), sum(len(c) for c in o[1]))
+                pick.append(min(opts, key=alone))
+            options = [[o] for o in pick]
+        combos = list(itertools.product(*options))
+        if len(combos) > 256:
+            combos = combos[:1] + random.Random(0).sample(combos[1:], 255)
+        best = None
+        for combo in combos:
+            per_cube = defaultdict(list)
+            for x, q in combo:
+                for cube, coef in _items(q):
+                    per_cube[cube].append((coef, x, t))
+            terms = _merge_cubes(alg, unit, per_cube)
+            # neurons; then product cubes with a threshold (they rule out the one-layer form); then size
+            cost = (sum((1 + e[4][4]) if e[3] is not None else (1 if e[1] else 0) for e in terms),
+                    sum(1 for e in terms if e[3] is not None and any(thr_like(L) for L in e[1])),
+                    len(terms), sum(len(e[1]) for e in terms))
+            if best is None or cost < best[0]:
+                best = (cost, terms)
+        if best:
+            out += best[1]
+        unit += 1
+    return out
+
+
+def _merge_cubes(alg: Algebra, unit: int, per_cube):
+    """Per cube: B*cube is already in the unit polynomial (B from the whole range); the rest is built here.
+    Values that never saturate inside the cube are added up first: sum coef*cube*x = cube*(sum coef*x)."""
+    wide = IntT(-10 ** 12, 10 ** 12)
+    out = []
+    for cube, items in sorted(per_cube.items(), key=lambda kv: _ckey(kv[0])):
+        box = _box(cube, alg.types)
+        held = 0
+        lin_terms, lin_const, clamped = defaultdict(int), 0, []
+        for coef, x, t in items:
+            held += coef * _prod_spec(x, t, alg.types)[1]
+            lo, hi = _xrange(x, cube, box)
+            if t.lo <= lo and hi <= t.hi:
+                for n, a in x.terms:
+                    lin_terms[n] += coef * a
+                lin_const += coef * x.const
+            else:
+                clamped.append((coef, x, t))
+        parts = []
+        terms = tuple(sorted((n, a) for n, a in lin_terms.items() if a))
+        if terms:
+            parts.append((1, LinExpr(terms, lin_const), wide))
+        else:
+            held -= lin_const
+        parts += clamped
+        for coef, x, t in parts:
+            sp = _prod_spec(x, t, box, alg.types, _xrange(x, cube, box))
+            held -= coef * sp[1]
+            if sp[0] == "prod":
+                out.append((unit, cube, coef, x, sp))
+        if held:
+            out.append((unit, cube, -held, None, None))
+    return out
+
+
+def _expand_enums(alg: Algebra, p):
+    """Write m != a & m != b ... as the sum over the remaining values (m == c) + (m == d) + ...,
+    then merge again: lets X*[m==c & x<3] + X*[m==c & x>=3] collapse to X*[m==c]."""
+    out = {}
+    for cube, v in _items(p):
+        nes = defaultdict(set)
+        for L in cube:
+            if L[0] == "ne":
+                nes[L[1]].add(L[2])
+        parts = [frozenset(cube)]
+        for m in sorted(nes):
+            left = [val for val in alg.types[m].values if val not in nes[m]]
+            if len(left) > 3:
+                continue
+            parts = [frozenset(c - {("ne", m, a) for a in nes[m]}) | {("eq", m, val)} for c in parts for val in left]
+        for c in parts:
+            c = alg.norm(c)
+            if c is not None:
+                out[c] = out.get(c, 0) + v
+    return alg.simplify({k: v for k, v in out.items() if v}, shift=True, diff=True)
+
+
+def _box(cube, types: dict) -> dict:
+    """Variable types narrowed by the cube's threshold literals; linear literals sum a x >= c are
+    propagated to bounds on each variable (a few rounds of interval propagation)."""
+    out = dict(types)
+    for L in cube:
+        if L[0] in ("ge", "lt"):
+            t = out[L[1]]
+            out[L[1]] = IntT(max(t.lo, L[2]), t.hi) if L[0] == "ge" else IntT(t.lo, min(t.hi, L[2] - 1))
+    lins = [L for L in cube if L[0] == "lin"]
+    for _ in range(3 if lins else 0):
+        for _, terms, c in lins:
+            for i, (n, a) in enumerate(terms):
+                rest = sum(max(b * out[m].lo, b * out[m].hi) for j, (m, b) in enumerate(terms) if j != i)
+                need = c - rest          # a * x_n >= need
+                t = out[n]
+                if a > 0:
+                    out[n] = IntT(max(t.lo, -((-need) // a)), t.hi)
+                else:
+                    out[n] = IntT(t.lo, min(t.hi, need // a))
+                if out[n].lo > out[n].hi:  # empty: the cube never holds; keep the old range
+                    out[n] = t
+    return out
+
+
+def _xrange(x, cube, box: dict) -> tuple:
+    """Range of LinExpr x inside the cube: the box, tightened by a linear literal with the same terms."""
+    lo, hi = lin_range(x.terms, x.const, box)
+    mine = dict(x.terms)
+    for L in cube:
+        if L[0] != "lin":
+            continue
+        lt = dict(L[1])
+        rest = tuple((n, a) for n, a in L[1] if n not in mine)
+        rlo, rhi = lin_range(rest, 0, box)
+        if all(lt.get(n) == a for n, a in mine.items()):      # x_terms + rest >= c  ->  x_terms >= c - max(rest)
+            lo = max(lo, L[2] - rhi + x.const)
+        elif all(lt.get(n) == -a for n, a in mine.items()):   # -x_terms + rest >= c  ->  x_terms <= max(rest) - c
+            hi = min(hi, rhi - L[2] + x.const)
+    return lo, hi
 
 
 def unit_polys(prog: Program, alg: Algebra, fold_or: bool = True, sides: Optional[dict] = None,
@@ -785,6 +1007,10 @@ class Tests:
     def atomic(self, L):
         """(w, c, lo, hi): t = w.x + c, with its range over the domain."""
         k, x = L[0], L[1]
+        if k == "lin":  # sum a x >= c  <=>  c - sum a x <= 0
+            w, c = self.vec([(n, -a) for n, a in x], L[2])
+            mn, mx = lin_range(x, 0, self.types)
+            return w, c, L[2] - mx, L[2] - mn
         if k == "ge":   # x >= c  <=>  c - x <= 0
             t = self.types[x]
             w, c = self.vec([(x, -1)], L[2])
@@ -925,6 +1151,8 @@ def cells(prog: Program, lits):
 
 def eval_lit(L, env) -> bool:
     k = L[0]
+    if k == "lin":
+        return sum(a * env[n] for n, a in L[1]) >= L[2]
     if k == "ge":
         return env[L[1]] >= L[2]
     if k == "lt":
@@ -1092,7 +1320,6 @@ def compile_optimized(prog: Program, keep: int = 6, global_time: float = 0.0,
     (< order_budget seconds) a few more fixed orders are tried and the smallest network wins."""
     import time
     global _SALT
-    _require_supported(prog)
     best = None
     for salt in range(orders):
         _SALT = salt
@@ -1113,6 +1340,12 @@ def compile_optimized(prog: Program, keep: int = 6, global_time: float = 0.0,
 def _compile_once(prog: Program, keep: int = 6, global_time: float = 0.0) -> Network:
     """Try the rewriting variants; build the most promising ones and return the smallest network."""
     int_vars = [v.name for v in prog.inputs + prog.states if isinstance(v.type, IntT)]
+    prod_variants = []
+    for joint in (True, False):
+        pv = products(prog, Algebra(prog), joint)
+        if pv not in prod_variants:
+            prod_variants.append(pv)
+    prods = prod_variants[0]
     plans = []
     for fold_or in (True, False):
         for positive in (False, True):
@@ -1150,7 +1383,8 @@ def _compile_once(prog: Program, keep: int = 6, global_time: float = 0.0) -> Net
     # build the best few of each family (the size proxy is not comparable across families)
     plans = _interleave(family_a, plans)
     keep *= 2
-    if global_time and plans and any(has_threshold(L) for _, ps in plans[:1] for q in ps for c in q for L in c):
+    linear = prods or any(L[0] == "lin" for _, ps in plans[:1] for q in ps for c in q for L in c)
+    if global_time and plans and not linear and any(has_threshold(L) for _, ps in plans[:1] for q in ps for c in q for L in c):
         g = global_select(prog, [ps for _, ps in plans], [plans[0][1]], time_limit=global_time)
         if g is not None:
             plans.insert(0, ((0, 0), g))
@@ -1160,13 +1394,14 @@ def _compile_once(prog: Program, keep: int = 6, global_time: float = 0.0) -> Net
         if built >= keep:
             break
         try:
-            net = _assemble(prog, polys)
+            nets = [_assemble(prog, polys, pv) for pv in prod_variants]
         except _NeedsNoOr:
             continue
         built += 1
-        key = (net.neuron_count(), net.param_count())
-        if best is None or key < best[0]:
-            best = (key, net)
+        for net in nets:
+            key = (net.neuron_count(), net.param_count())
+            if best is None or key < best[0]:
+                best = (key, net)
     if best is None:
         raise CompileError("optimizer: no variant could be assembled")
     return best[1]
@@ -1183,14 +1418,39 @@ class _NeedsNoOr(Exception):
     pass
 
 
-def _assemble(prog: Program, polys) -> Network:
+def _assemble(prog: Program, polys, prods=()) -> Network:
     cubes = sorted({k for p in polys for k in p if k}, key=lambda c: (len(c), repr(sorted(c, key=repr))))
     tests = Tests(prog)
     in_labels, out_labels = input_labels(prog), output_labels(prog)
     idx = {c: i for i, c in enumerate(cubes)}
+    # product neurons, deduplicated: (cube, x, spec, part) with part 0 = lower ReLU, 1 = upper ReLU
+    pneurons, pout = [], []   # pout: (unit, neuron index, weight)
+    pidx = {}
+    extra = [e for e in prods if e[3] is None]  # constant parts: coef * cube added to the unit polynomial
+    if extra:
+        polys = [dict(p) for p in polys]
+        for unit, cube, coef, _, _ in extra:
+            polys[unit][cube] = polys[unit].get(cube, 0) + coef
+        polys = [{c: v for c, v in p.items() if v} for p in polys]
+        cubes = sorted({k for p in polys for k in p if k}, key=lambda c: (len(c), repr(sorted(c, key=repr))))
+        idx = {c: i for i, c in enumerate(cubes)}
+    for unit, cube, coef, x, sp in prods:
+        if x is None:
+            continue
+        _, B, M, H, upper = sp
+        for part, sign in ((0, 1), (1, -1)):
+            if part == 1 and not upper:
+                continue
+            key = (cube, x, sp, part)
+            if key not in pidx:
+                pidx[key] = len(pneurons)
+                pneurons.append(key)
+            pout.append((unit, pidx[key], sign * coef))
+    pcubes = sorted({k[0] for k in pneurons if k[0]}, key=lambda c: (len(c), repr(sorted(c, key=repr))))
 
-    def out_layer():
-        W = np.zeros((len(polys), len(cubes)), dtype=np.int64)
+    def out_layer(width=None):
+        n = len(cubes)
+        W = np.zeros((len(polys), n + len(pneurons)), dtype=np.int64)
         b = np.zeros(len(polys), dtype=np.int64)
         for i, p in enumerate(polys):
             for c, v in p.items():
@@ -1198,45 +1458,159 @@ def _assemble(prog: Program, polys) -> Network:
                     W[i, idx[c]] += v
                 else:
                     b[i] += v
+        for unit, j, w in pout:
+            W[unit, n + j] += w
         return Layer(W, b, relu=False)
 
-    if not cubes:  # constant outputs
+    def value_vec(x, at):
+        """x as (weights over `at` units, bias); at maps var name -> (unit index, offset)."""
+        w = {}
+        c = x.const
+        for name, a in x.terms:
+            j, off = at[name]
+            w[j] = w.get(j, 0) + a
+            c += a * off
+        return w, c
+
+    def product_row(key, width, at, tests_of):
+        """Weights of one product neuron:  x - K - (M - K) * S   (K = B or H)."""
+        cube, x, (_, B, M, H, _), part = key
+        K = B if part == 0 else H
+        row = np.zeros(width, dtype=np.int64)
+        w, c = value_vec(x, at)
+        for j, a in w.items():
+            row[j] += a
+        tw, tc = tests_of(cube)
+        return row - (M - K) * tw, c - K - (M - K) * tc
+
+    all_cubes = sorted(set(cubes) | set(pcubes), key=lambda c: (len(c), repr(sorted(c, key=repr))))
+
+    if not cubes and not pneurons:  # constant outputs
         return Network(in_labels, out_labels, [Layer(np.zeros((0, len(in_labels)), np.int64),
                                                      np.zeros(0, np.int64), True), out_layer()])
 
-    if not any(has_threshold(L) for c in cubes for L in c):
+    pos = {lab: i for i, lab in enumerate(in_labels)}
+    if not any(has_threshold(L) for c in all_cubes for L in c):
         # one hidden layer: cube = ReLU(1 - sum of 0/1 tests), read straight from the inputs
-        W1 = np.zeros((len(cubes), len(in_labels)), dtype=np.int64)
-        b1 = np.zeros(len(cubes), dtype=np.int64)
-        for i, c in enumerate(cubes):
-            b1[i] = 1
+        def atomic_sum(c):
+            w = np.zeros(len(in_labels), dtype=np.int64)
+            k = 0
             for L in c:
                 if L[0] == "or":
                     raise _NeedsNoOr()
-                w, k, _, _ = tests.atomic(L)
-                W1[i] -= w
-                b1[i] -= k
+                wl, kl, _, _ = tests.atomic(L)
+                w, k = w + wl, k + kl
+            return w, k
+
+        W1 = np.zeros((len(cubes) + len(pneurons), len(in_labels)), dtype=np.int64)
+        b1 = np.zeros(len(cubes) + len(pneurons), dtype=np.int64)
+        for i, c in enumerate(cubes):
+            w, k = atomic_sum(c)
+            W1[i], b1[i] = -w, 1 - k
+        at = {v.name: (pos[v.name], 0) for v in prog.inputs + prog.states if isinstance(v.type, IntT)}
+        for j, key in enumerate(pneurons):
+            W1[len(cubes) + j], b1[len(cubes) + j] = product_row(key, len(in_labels), at, atomic_sum)
         return Network(in_labels, out_labels, [Layer(W1, b1, True), out_layer()])
 
+    step_net = None
+    if all(sum(thr_like(L) for L in c) <= 1 and all(L[0] != "or" for L in c) for c in cubes)             and not any(thr_like(L) or L[0] == "or" for c in pcubes for L in c):
+        step_net = _assemble_steps(prog, tests, cubes, pneurons, out_layer, product_row, pos)
+    two = _assemble_two(prog, tests, cubes, all_cubes, pneurons, out_layer, product_row, pos)
+    if step_net is not None and (step_net.neuron_count(), step_net.param_count()) <=             (two.neuron_count(), two.param_count()):
+        return step_net
+    return two
+
+
+def _assemble_steps(prog, tests, cubes, pneurons, out_layer, product_row, pos):
+    """One hidden layer when every cube has at most one threshold (product cubes: none):
+       cube with threshold test t and 0/1 bool tests S:  ReLU(1 - t - K*S) - ReLU(-t - K*S)   (2 neurons)
+       cube without threshold:                           ReLU(1 - S)                          (1 neuron)"""
+    in_labels, out_labels = input_labels(prog), output_labels(prog)
+    n_in = len(in_labels)
+
+    def atomic_sum(c):
+        w = np.zeros(n_in, dtype=np.int64)
+        k = 0
+        for L in c:
+            wl, kl, _, _ = tests.atomic(L)
+            w, k = w + wl, k + kl
+        return w, k
+
+    rows, bias, mix = [], [], []   # mix[i] = list of (hidden index, weight) making cube i
+    for c in cubes:
+        thr = [L for L in c if thr_like(L)]
+        S_w, S_k = atomic_sum([L for L in c if not thr_like(L)])
+        if not thr:
+            rows.append(-S_w)
+            bias.append(1 - S_k)
+            mix.append([(len(rows) - 1, 1)])
+            continue
+        tw, tk, tlo, _ = tests.atomic(thr[0])
+        K = max(1, 1 - tlo)
+        rows += [-tw - K * S_w, -tw - K * S_w]
+        bias += [1 - tk - K * S_k, -tk - K * S_k]
+        mix.append([(len(rows) - 2, 1), (len(rows) - 1, -1)])
+    at = {v.name: (pos[v.name], 0) for v in prog.inputs + prog.states if isinstance(v.type, IntT)}
+    for key in pneurons:
+        r, b = product_row(key, n_in, at, atomic_sum)
+        rows.append(r)
+        bias.append(b)
+    W1 = np.array(rows, dtype=np.int64).reshape(len(rows), n_in)
+    b1 = np.array(bias, dtype=np.int64)
+    out = out_layer()
+    n = len(cubes)
+    W = np.zeros((out.W.shape[0], len(rows)), dtype=np.int64)
+    for i in range(n):
+        for h, s_ in mix[i]:
+            W[:, h] += s_ * out.W[:, i]
+    for j in range(len(pneurons)):
+        W[:, len(rows) - len(pneurons) + j] += out.W[:, n + j]
+    return Network(in_labels, out_labels, [Layer(W1, b1, True), Layer(W, out.b, relu=False)])
+
+
+def _assemble_two(prog, tests, cubes, all_cubes, pneurons, out_layer, product_row, pos):
+    """Layer 1: zero tests (+ relays); layer 2: one neuron per cube, plus product neurons."""
+    in_labels, out_labels = input_labels(prog), output_labels(prog)
     alg = Algebra(prog)
-    all_lits = {L for c in cubes for L in c}
-    clo = {c: alg.closure(c, all_lits) for c in cubes}
-    groups = _cover(cubes, tests, clo)
-    W1 = np.zeros((len(groups), len(in_labels)), dtype=np.int64)
-    b1 = np.zeros(len(groups), dtype=np.int64)
+    all_lits = {L for c in all_cubes for L in c}
+    clo = {c: alg.closure(c, all_lits) for c in all_cubes}
+    groups = _cover(all_cubes, tests, clo)
+    # layer 1: zero tests, then relays ReLU(x - lo) of the int variables that product neurons read
+    relay_vars = sorted({n for k in pneurons for n, _ in k[1].terms})
+    width1 = len(groups) + len(relay_vars)
+    W1 = np.zeros((width1, len(in_labels)), dtype=np.int64)
+    b1 = np.zeros(width1, dtype=np.int64)
     for i, g in enumerate(groups):
         W1[i], b1[i] = tests.group(g)
-    W2 = np.zeros((len(cubes), len(groups)), dtype=np.int64)
-    b2 = np.ones(len(cubes), dtype=np.int64)
-    for i, c in enumerate(cubes):
+    types = {v.name: v.type for v in prog.inputs + prog.states}
+    at = {}
+    for r, name in enumerate(relay_vars):
+        i = len(groups) + r
+        W1[i, pos[name]] = 1
+        b1[i] = -types[name].lo
+        at[name] = (i, types[name].lo)
+
+    def tests_of(c):
+        """Sum of a small subset of the groups inside the cube that still covers it."""
+        w = np.zeros(width1, dtype=np.int64)
+        if not c:
+            return w, 0
         need = set(c)
         inside = [j for j, g in enumerate(groups) if g <= clo[c]]
-        # use a small subset of the groups inside the cube that still covers it
         for j in sorted(inside, key=lambda j: -len(groups[j])):
             if groups[j] & need:
-                W2[i, j] = -1
+                w[j] = 1
                 need -= groups[j]
         assert not need, "cover does not cover a cube"
+        return w, 0
+
+    W2 = np.zeros((len(cubes) + len(pneurons), width1), dtype=np.int64)
+    b2 = np.zeros(len(cubes) + len(pneurons), dtype=np.int64)
+    for i, c in enumerate(cubes):
+        w, _ = tests_of(c)
+        W2[i], b2[i] = -w, 1
+    for j, key in enumerate(pneurons):
+        W2[len(cubes) + j], b2[len(cubes) + j] = product_row(key, width1, at, tests_of)
     return Network(in_labels, out_labels, [Layer(W1, b1, True), Layer(W2, b2, True), out_layer()])
 
 

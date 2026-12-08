@@ -19,8 +19,8 @@
 > - **Lower bounds**: kink counting and output rank give proven minimum sizes; exhaustive search proves some sizes impossible.
 > - **Arithmetic** (new): linear conditions (`2*a + b >= n + 3`, `a > b`), assigned expressions (`count = count + 1`,
 >   saturating at the declared range) and int states (counters, timers). Compiled exactly with a one-neuron
->   `bit · v` product; proved symbolically even for ranges up to 10^6. The optimizing compiler does not cover
->   arithmetic yet (it falls back to the plain compiler).
+>   `bit · v` product; proved symbolically even for ranges up to 10^6. The optimizing compiler handles it too
+>   (linear literals, `cube · clamp(v)` product neurons): e.g. a parking counter 33 → 12 neurons, a PIN lock 28 → 10.
 >
 > | example | plain compiler | optimizing compiler | Claude's hand design |
 > |---|---|---|---|
@@ -80,7 +80,7 @@ state  count    : int[0..20] = 0
 rule car_in && !car_out && count < capacity -> count = count + 1, gate = open, free = capacity - count - 1
 ```
 [examples/parking.gn](examples/parking.gn) 참고. 대입한 식이 선언 범위를 벗어나면 범위 끝으로 잘린다(포화).
-자세한 규칙은 [docs/design.md §2.5](docs/design.md). 지금은 기본 컴파일러만 산술을 다룬다(최적화 컴파일러는 다음 과제).
+자세한 규칙은 [docs/design.md §2.5](docs/design.md). 최적화 컴파일러도 산술을 다룬다(§3.6의 12, 주차장 33 → 12 뉴런).
 
 ## AI가 크기와 가중치를 직접 정한 결과 (백엔드 B)
 API 없이, 대화 중인 Claude가 AI 역할을 맡아 [examples/ai_nets/](examples/ai_nets/)의 가중치를 직접 설계했다.

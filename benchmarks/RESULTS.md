@@ -799,4 +799,5 @@ upper bound  : compiler gives 14 neurons [4, 4, 6] (plain compiler: 14 in 3 hidd
 - **기호적 검증 300초 초과 → 해결.** ReLU마다 켜짐 변수를 두고, 출력 칸·방향·발동 규칙별로 나눠 묻도록 바꿨다.
   전체 범위 `fleet_load_balance_v2` 0.2초, `live_balance_quota_v2` 0.6초, `adaptive_retransmit_v2` 0.2초, `parcel_volume_tariff_v2` 0.1초에 `VERIFIED (symbolic)`.
 - **`plan` 5분 초과 → 해결.** 1층 하한 계산이 큰 범위의 모든 값을 훑던 것을 연속 구간 창(최대 2,000개)으로 제한했다(하한은 그대로 유효). 위 네 문제 3~9초.
-- **남은 과제**: 산술 문법을 최적화 컴파일러가 다루지 못해, enum 우회판+최적화보다 망이 크다(PIN 잠금 28 vs 7, 표본 누락 14 vs 3).
+- ~~남은 과제: 산술 문법을 최적화 컴파일러가 다루지 못함~~ → 지원함([design.md §3.6의 12](../docs/design.md)). 기존 / 최적화 뉴런:
+  PIN 잠금 28 / 10, 표본 누락 14 / 4, 차량 배차 17 / 7, 잔액 한도 26 / 9, 배송 요금 부분판 26 / 10, 적응형 재전송 37 / 20. 모두 검증(큰 것은 기호적 증명) 통과.

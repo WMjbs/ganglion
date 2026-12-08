@@ -6,7 +6,7 @@ import unittest
 from ganglion.ast import Cmp, GangError, LinCmp, LinExpr, fmt_lin
 from ganglion.compiler import compile_program
 from ganglion.interp import initial_state, step
-from ganglion.optimize import compile_best
+from ganglion.optimize import compile_best, compile_optimized
 from ganglion.parser import parse, parse_file
 from ganglion.symbolic import symbolic_verify
 from ganglion.verify import verify
@@ -156,6 +156,32 @@ class TestCompile(unittest.TestCase):
             if done % 6 == 0:
                 self.assertEqual(symbolic_verify(p, net).status, "proved")
             done += 1
+
+    def test_optimizer_random_programs_exact(self):
+        # the optimizing compiler's linear literals and product neurons must stay exact
+        rng = random.Random(23)
+        done = 0
+        while done < 40:
+            try:
+                p = parse(random_program(rng))
+            except GangError:
+                continue
+            net = compile_optimized(p)
+            rep = verify(p, net)
+            self.assertTrue(rep.ok and rep.exhaustive, rep.summary())
+            done += 1
+
+    def test_optimizer_sizes(self):
+        # regression guard: plain compiler 33 / 28 / 14 neurons
+        root = os.path.join(os.path.dirname(__file__), "..")
+        for f, most in (("examples/parking.gn", 12),
+                        ("benchmarks/problems/pin_attempt_lock/pin_attempt_lock_v2.gn", 10),
+                        ("benchmarks/problems/sample_staleness/sample_staleness_v2.gn", 4)):
+            with self.subTest(f=f):
+                p = parse_file(os.path.join(root, f))
+                net = compile_optimized(p)
+                self.assertTrue(verify(p, net).ok)
+                self.assertLessEqual(net.neuron_count(), most)
 
     def test_symbolic_finds_broken_arithmetic(self):
         # a network that forgets to saturate must be rejected by both verifiers
