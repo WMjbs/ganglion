@@ -31,6 +31,7 @@ class CompileError(Exception):
 
 
 MAX_PRODUCT_RANGE = 1000  # x*y is unrolled over the smaller range
+BINARY_DIVISION_FROM = 12  # a quotient with this many steps or more is built bit by bit (long division)
 
 
 class Aff:
@@ -129,12 +130,17 @@ class Builder:
             out = out + self._lift(n, level) * w
         return out
 
-    def relu(self, a, label: str = "") -> Aff:
+    def relu(self, a, label: str = "", known: tuple = None) -> Aff:
+        """ReLU(a).  `known` = true (lo, hi) of a when interval arithmetic over the parts is too loose."""
         a = _aff(a)
         if a.is_const():
             return Aff(c=max(0, a.c))
         L = max(self.level[n] for n in a.t) + 1
-        return Aff({self._relu_node(L, self.lift_aff(a, L - 1), label): 1})
+        n = self._relu_node(L, self.lift_aff(a, L - 1), label)
+        if known is not None:
+            self.lo[n] = max(self.lo[n], known[0], 0)
+            self.hi[n] = max(min(self.hi[n], known[1]), self.lo[n])
+        return Aff({n: 1})
 
     # -- bit operations (arguments must be 0/1-valued)
     def AND(self, bits, label="and") -> Aff:
@@ -179,14 +185,16 @@ class Builder:
             return bit * lo
         return bit * lo + self.relu(v - lo - (1 - bit) * (hi - lo), label)
 
-    def squash(self, a, label="sum", min_terms: int = 3) -> Aff:
+    def squash(self, a, label="sum", min_terms: int = 3, known: tuple = None) -> Aff:
         """An integer signal built from many neurons, as ONE neuron ReLU(a - lo) + lo (one level up),
-        so later layers relay one unit instead of every part."""
+        so later layers relay one unit instead of every part.  `known` = true (lo, hi) of a, if tighter."""
         a = _aff(a)
         if len(a.t) < min_terms:
             return a
-        lo, _ = self.bounds(a)
-        return self.relu(a - lo, label) + lo
+        lo, hi = self.bounds(a)
+        if known is not None:
+            lo, hi = max(lo, known[0]), min(hi, known[1])
+        return self.relu(a - lo, label, known=(0, hi - lo)) + lo
 
     def MULCLAMP(self, bit, v, L: int, H: int, label="mul") -> Aff:
         """bit * min(max(v, L), H) in at most two neurons:
@@ -260,6 +268,21 @@ class Builder:
 
 
 def compile_program(prog: Program) -> Network:
+    """Long division is fewer neurons per quotient but adds layers, and every other signal must be relayed
+    through them; so when it is used, the all-steps build is made too and the smaller network wins."""
+    used = []
+    net = _compile(prog, BINARY_DIVISION_FROM, used)
+    if used:
+        try:
+            alt = _compile(prog, None, [])
+        except CompileError:
+            return net
+        if alt.neuron_count() <= net.neuron_count():
+            return alt
+    return net
+
+
+def _compile(prog: Program, binary_from, used: list) -> Network:
     labels = input_labels(prog)
     B = Builder(labels, input_bounds(prog))
     pos = {lab: i for i, lab in enumerate(labels)}
@@ -303,6 +326,11 @@ def compile_program(prog: Program) -> Network:
         t = _sum(var_unit(n) * c for n, c in terms) + const
         lo, hi = B.bounds(t)
         steps = range((lo // d + 1) * d, hi + 1, d)
+        if binary_from is not None and len(steps) >= binary_from:
+            used.append(key)
+            out = B.squash(binary_division(t, lo, hi, d), f"/{d}", known=(lo // d, hi // d))
+            prods[key] = out
+            return out
         if len(steps) > MAX_PRODUCT_RANGE:
             raise CompileError(f"division by {d}: {len(steps)} steps (more than {MAX_PRODUCT_RANGE})")
         out = Aff(c=lo // d)
@@ -310,6 +338,25 @@ def compile_program(prog: Program) -> Network:
             out = out + B.GE(t, c, lo, hi, f"/{d}")
         out = B.squash(out, f"/{d}")
         prods[key] = out
+        return out
+
+    def binary_division(t, lo, hi, d) -> Aff:
+        """Long division: r = t - q0*d in [0, R];  for k high..0:  b_k = [r >= 2^k d],  r -= 2^k d b_k.
+        floor(t/d) = q0 + sum 2^k b_k.  About 3 neurons per quotient bit instead of 2 per step."""
+        q0 = lo // d
+        R = hi - q0 * d  # r stays in [0, R]; interval arithmetic on r - c*bit would lose this
+        r = B.squash(t - q0 * d, f"/{d}:r", min_terms=2, known=(0, R))
+        qmax = R // d
+        out = Aff(c=q0)
+        for k in range(qmax.bit_length() - 1, -1, -1):
+            c = (1 << k) * d
+            # [r >= c] as ReLU(1 - ReLU(c - r)): interval arithmetic sees exactly [0, 1], so the
+            # remainder's range stays [0, R] for any checker (GE's two-step difference looks like [-R, R])
+            bit = B.relu(1 - B.relu(c - r, f"/{d}:bit{k}:gap"), f"/{d}:bit{k}") if c <= R else Aff(c=0)
+            out = out + bit * (1 << k)
+            R = max(min(R, c - 1), R - c)
+            if k:
+                r = B.squash(r - bit * c, f"/{d}:r{k}", min_terms=2, known=(0, R))
         return out
 
     def bit(e) -> Aff:

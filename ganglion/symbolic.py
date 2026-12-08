@@ -58,6 +58,9 @@ def _space(prog: Program) -> int:
     return n
 
 
+BOUND_LIMIT = 1 << 40  # hidden-unit interval bounds past this are re-derived by the solver
+
+
 def symbolic_verify(prog: Program, net: Network, time_limit: float = 300.0, workers: int = 8) -> SymReport:
     from ortools.sat.python import cp_model
 
@@ -220,6 +223,27 @@ def symbolic_verify(prog: Program, net: Network, time_limit: float = 300.0, work
             expected += evars
 
     # ------------------------------------------------------------ network forward pass
+    def tighten(z, lo, hi):
+        """Interval bounds compound through chains like long division's remainders (r - c*[r >= c]
+        sees the two step neurons as independent) and can pass int64.  Ask the solver for proven
+        bounds instead: the model so far only defines units from the inputs, so its max is the true max."""
+        out = []
+        for sense, keep in ((1, hi), (-1, lo)):
+            if abs(keep) <= BOUND_LIMIT:
+                out.append(keep)
+                continue
+            (m.Maximize if sense > 0 else m.Minimize)(z)
+            s = cp_model.CpSolver()
+            s.parameters.num_workers = workers
+            s.parameters.max_time_in_seconds = max(10.0, time_limit / 10)
+            st = s.Solve(m)
+            m.ClearObjective()
+            if st not in (cp_model.OPTIMAL, cp_model.FEASIBLE):
+                raise ValueError(f"could not bound a hidden unit for the symbolic check ({s.StatusName(st)}: {m.Validate()[:200]})")
+            bound = s.BestObjectiveBound()
+            out.append(int(np.floor(bound)) if sense > 0 else int(np.ceil(bound)))
+        return out[1], out[0]
+
     cur = units
     for layer in net.layers:
         nxt = []
@@ -234,6 +258,8 @@ def symbolic_verify(prog: Program, net: Network, time_limit: float = 300.0, work
                 lo += min(w * l, w * h)
                 hi += max(w * l, w * h)
             z = sum(terms) + int(layer.b[j]) if terms else int(layer.b[j])
+            if terms and (hi > BOUND_LIMIT or lo < -BOUND_LIMIT):
+                lo, hi = tighten(z, lo, hi)
             if not layer.relu or lo >= 0:
                 nxt.append((z, lo, hi))
             elif hi <= 0:

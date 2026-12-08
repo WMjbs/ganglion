@@ -145,6 +145,29 @@ class TestDivision(unittest.TestCase):
         self.assertTrue(rep.ok and rep.exhaustive, rep.summary())
         self.assertEqual(symbolic_verify(p, net).status, "proved")
 
+    def test_long_division(self):
+        # many quotient steps: the bit-by-bit build is exact, needs fewer neurons, and its
+        # remainder bounds stay tight (interval arithmetic alone overflowed int64 here)
+        import ganglion.compiler as C
+        p = parse("""
+            ganglion t
+            input a : int[0..60]
+            input b : int[0..90]
+            output o : int[0..200]
+            rule a >= 3 -> o = (a*b + 37) / 29
+            else -> o = (5*b - a + 7) / 3
+        """)
+        steps = C._compile(p, None, [])
+        used = []
+        binary = C._compile(p, C.BINARY_DIVISION_FROM, used)
+        self.assertTrue(used)
+        self.assertLess(binary.neuron_count(), steps.neuron_count())
+        self.assertLess(max(int(abs(L.b).max()) for L in binary.layers), 10 ** 6)
+        for net in (binary, compile_program(p)):
+            rep = verify(p, net)
+            self.assertTrue(rep.ok and rep.exhaustive, rep.summary())
+        self.assertEqual(symbolic_verify(p, binary).status, "proved")
+
     def test_errors(self):
         for tail, msg in [("rule a / 0 >= 1 -> o = 1", "positive whole number"),
                           ("rule a / b >= 1 -> o = 1", "positive whole number"),
