@@ -26,13 +26,14 @@ def input_labels(prog: Program) -> list:
     return [lab for v in prog.inputs + prog.states for lab in _labels(v.name, v.type)]
 
 
-def input_nonneg(prog: Program) -> list:
+def input_bounds(prog: Program) -> list:
+    """(lo, hi) of every input unit."""
     out = []
     for v in prog.inputs + prog.states:
         if isinstance(v.type, IntT):
-            out.append(v.type.lo >= 0)
+            out.append((v.type.lo, v.type.hi))
         else:
-            out.extend([True] * len(_labels(v.name, v.type)))
+            out.extend([(0, 1)] * len(_labels(v.name, v.type)))
     return out
 
 

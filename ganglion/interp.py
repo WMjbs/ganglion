@@ -1,7 +1,7 @@
 """Reference interpreter: the ground truth every network is checked against."""
 from __future__ import annotations
 
-from .ast import And, Cmp, Not, Or, Program, Ref
+from .ast import And, Cmp, LinCmp, LinExpr, Not, Or, Program, Ref, clamp, lin_value
 
 _CMP = {
     "==": lambda a, b: a == b,
@@ -18,6 +18,8 @@ def eval_cond(e, env: dict) -> bool:
         return env[e.name]
     if isinstance(e, Cmp):
         return _CMP[e.op](env[e.name], e.value)
+    if isinstance(e, LinCmp):
+        return _CMP[e.op](lin_value(e.terms, 0, env), e.const)
     if isinstance(e, Not):
         return not eval_cond(e.expr, env)
     if isinstance(e, And):
@@ -43,6 +45,13 @@ def step(prog: Program, inputs: dict, state: dict):
         if r.cond is None or eval_cond(r.cond, env):
             assigns = r.assigns
             break
-    outputs = {v.name: assigns.get(v.name, v.default) for v in prog.outputs}
-    next_state = {v.name: assigns.get(v.name, state[v.name]) for v in prog.states}
+
+    def val(v, fallback):
+        x = assigns.get(v.name, fallback)
+        if isinstance(x, LinExpr):  # arithmetic saturates at the ends of the declared range
+            return clamp(lin_value(x.terms, x.const, env), v.type)
+        return x
+
+    outputs = {v.name: val(v, v.default) for v in prog.outputs}
+    next_state = {v.name: val(v, state[v.name]) for v in prog.states}
     return outputs, next_state

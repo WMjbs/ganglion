@@ -1,0 +1,21 @@
+// Reduced ranges for the TASK2 scaling comparison.
+// NEEDS: variable multiplication for length_cm * width_cm * height_cm.
+// NEEDS: ceiling division for volume_kg = ceil(volume_cm3 / 5000)
+// and measured_kg = ceil(measured_g / 1000).
+// The fee rules consume externally
+// supplied rounded weights and do not check their consistency with the raw inputs.
+ganglion parcel_volume_tariff_v2_small
+
+input length_cm : int[1..30]
+input width_cm : int[1..30]
+input height_cm : int[1..30]
+input measured_g : int[1..1500]
+input remote : bool
+input volume_kg : int[1..6]
+input measured_kg : int[1..2]
+output fee_won : int[0..4800] = 0
+
+rule volume_kg >= measured_kg && remote -> fee_won = 700*volume_kg + 600
+rule volume_kg >= measured_kg           -> fee_won = 700*volume_kg
+rule remote                             -> fee_won = 700*measured_kg + 600
+else                                    -> fee_won = 700*measured_kg

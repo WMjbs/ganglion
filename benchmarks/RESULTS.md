@@ -466,3 +466,337 @@ step 5: in[identity_ok=true, source=verified, income=high, late_days=0, debt_rat
 ```
 
 </details>
+
+## 2차: 언어 확장 후 (TASK2)
+
+**D(버그 의심) 0건.** 완료된 검증과 시나리오에서 불일치가 없었다.
+
+| 문제 | 1차 분류 | 2차 분류 | 남은 부족 기능 | 경우의 수 | 기존 뉴런 | 최적화 뉴런 | 층 | 검증 | 컴파일 시간 | 시나리오 |
+|---|---|---|---|---|---|---|---|---|---|---|
+| [adaptive_retransmit](problems/adaptive_retransmit/adaptive_retransmit_v2.gn) | B | C | — | 3,229,640,118,282,240,000 | 37 | 37 | 4 | `VERIFIED (symbolic)` | 3.524 / 3.336 | 6/6 일치 |
+| [parcel_volume_tariff](problems/parcel_volume_tariff/parcel_volume_tariff_v2.gn) | B | B (부분판 C) | 변수 간 곱셈, 올림 나눗셈 | 23,040,000,000,000,000 | 26 | 26 | 4 | `VERIFIED (symbolic)` | 2.877 / 6.408 | 5/5 일치 |
+| [fleet_load_balance](problems/fleet_load_balance/fleet_load_balance_v2.gn) | B | C | — | 9,766,406,265,625,000,000,000 | 17 | 17 | 3 | `300초 중단` | 4.144 / 5.155 | 5/5 일치 |
+| [live_balance_quota](problems/live_balance_quota/live_balance_quota_v2.gn) | B | C | — | 2,000,002,000,000 | 26 | 26 | 4 | `300초 중단` | 8.546 / 6.519 | 6/6 일치 |
+| [pin_attempt_lock](problems/pin_attempt_lock/pin_attempt_lock_v2.gn) | B' | A | — | 16 | 28 | 28 | 4 | `VERIFIED` | 16.539 / 13.428 | 6/6 일치 |
+| [sample_staleness](problems/sample_staleness/sample_staleness_v2.gn) | B' | A | — | 8 | 14 | 14 | 3 | `VERIFIED` | 5.763 / 8.859 | 5/5 일치 |
+
+- **2차 분류** A 2개, B 1개, B' 0개, C 3개, D 0개. 배송 요금은 전체 문제 기준 B로 집계했고 부분 구현의 `plan` 규모 문제를 C로 함께 기록했다.
+- **남은 기능** 공동 1위는 변수 간 곱셈(1건)과 정수 올림 나눗셈(1건)이다. 배송 요금의 세 변 곱과 5,000·1,000 나눗셈에 필요하다. 부분판은 원래 입력 범위를 보존하고 외부에서 계산한 `volume_kg`와 `measured_kg`를 받아 최댓값과 할증을 계산한다. 표의 경우의 수와 검증은 이 추가 입력도 독립적으로 센 부분판 결과다.
+- **5분 제한** `plan` 4건(적응형 재전송, 배송 요금 부분판, 차량 배차, 잔액 한도)과 `verify --plain` 및 `verify` 각 2건(차량 배차, 잔액 한도)을 300초에 중단했다. 차량 배차와 잔액 한도의 전체 범위 검증 결과는 미확정이다.
+- **망의 크기** 적응형 재전송이 37개로 가장 컸다. 컴파일의 은닉층 폭과 축소판 `plan`은 모두 9 + 9 + 9 + 10이었다. 마지막 층은 경과·지연의 정수 상태 유지와 조건부 대입을 포함하며, 백오프의 상한 처리에도 뉴런이 쓰인다. 다음으로 큰 PIN 잠금은 28개(7 + 7 + 6 + 8)로, 마지막 층에서 실패 횟수의 조건부 증가·포화·유지까지 처리한다. 시간 제한에 걸린 4개 모델 모두 축소판과 전체 범위판의 은닉층 폭이 같았다.
+- **포화 의미** 재전송 지연, PIN 실패 횟수, 표본 누락 시간에서 실제 포화를 확인했다. 차량 배차는 enum 출력만 있고, 배송 요금은 최대 1,120,600원에 정확히 도달하므로 잘림이 생기는 입력이 없다. 잔액 한도는 초과 충전과 잔액 초과 결제를 거절해야 하므로 대입 전에 검사했다.
+- **1차 A 중 다시 쓸 후보** 없음.
+
+경우의 수는 선언한 입력과 상태의 전체 조합이다. 여러 명령을 병행 실행했으며 시간은 새 프로세스 시작부터 종료까지의 벽시계 초다. 기존 / 최적화 순서로 각각 `--plain` / 기본 경로를 사용했다. 산술 문법이 있는 버전은 기본 경로도 기존 컴파일러 결과를 사용한다. 컴파일 시간은 별도 `compile` 명령이다.
+
+기존 가상환경의 Python 경로가 끊겨 로컬 Python 3.10.15를 임시 연결해 `.venv/Scripts/python`으로 실행했다. 기존 NumPy 2.2.6과 OR-Tools 9.15.6755를 사용했고 측정 후 가상환경 설정을 원복했다. 최초 측정에서 Windows 프로세스 트리 종료가 거부되어 결과를 회수하지 못한 명령은 같은 CLI 진입점에 300초 타이머를 적용해 재측정했다.
+
+### 전체 범위 명령별 시간
+
+| 문제 | check | verify --plain | verify | plan | run | 은닉층 폭 |
+|---|---:|---:|---:|---:|---:|---|
+| `adaptive_retransmit` | 1.349 | 42.085 | 83.508 | 300초 제한 | 3.067 | 9 + 9 + 9 + 10 |
+| `parcel_volume_tariff` | 1.346 | 17.104 | 11.495 | 300초 제한 | 3.015 | 5 + 6 + 7 + 8 |
+| `fleet_load_balance` | 1.141 | 300초 제한 | 300초 제한 | 300초 제한 | 5.527 | 6 + 7 + 4 |
+| `live_balance_quota` | 0.868 | 300초 제한 | 300초 제한 | 300초 제한 | 6.342 | 8 + 4 + 7 + 7 |
+| `pin_attempt_lock` | 1.172 | 12.619 | 13.895 | 71.813 | 13.465 | 7 + 7 + 6 + 8 |
+| `sample_staleness` | 0.938 | 14.393 | 7.938 | 3.681 | 9.706 | 4 + 4 + 6 |
+
+### B' enum 우회판과의 비교
+
+| 문제 | enum 기존 / 최적화 | 정수 상태 기존 / 최적화 | 변화 기존 / 최적화 |
+|---|---:|---:|---:|
+| `pin_attempt_lock` | 30 / 7 | 28 / 28 | −2 / +21 |
+| `sample_staleness` | 22 / 3 | 14 / 14 | −8 / +11 |
+
+enum 우회판도 다시 전수 검증했다. `verify --plain` / `verify`는 PIN 잠금에서 6.115 / 8.599초, 표본 누락 타이머에서 6.505 / 5.755초가 걸렸다.
+
+### 축소 범위 재측정
+
+| 축소판 | 축소 범위 | 경우의 수 | 기존 / 최적화 뉴런 | 은닉층 폭 | 검증 | 시나리오 |
+|---|---|---:|---:|---|---|---|
+| [adaptive_retransmit_v2_small](problems/adaptive_retransmit/adaptive_retransmit_v2_small.gn) | RTT 25~60ms, 스텝 0~120ms, 경과 0~119ms, 지연 50~120ms | 296,904,960 | 37 / 37 | 9 + 9 + 9 + 10 | `VERIFIED (symbolic)` | 6/6 일치 |
+| [parcel_volume_tariff_v2_small](problems/parcel_volume_tariff/parcel_volume_tariff_v2_small.gn) | 세 변 각 1~30cm, 실측 1~1,500g, 올림 중량 부피 1~6kg·실측 1~2kg, 상한 4,800원 | 972,000,000 | 26 / 26 | 5 + 6 + 7 + 8 | `VERIFIED (symbolic)` | 5/5 일치 |
+| [fleet_load_balance_v2_small](problems/fleet_load_balance/fleet_load_balance_v2_small.gn) | 차량 한도와 짐 1~25kg, 기존 적재 0~25kg | 10,562,500 | 17 / 17 | 6 + 7 + 4 | `VERIFIED (symbolic)` | 5/5 일치 |
+| [live_balance_quota_v2_small](problems/live_balance_quota/live_balance_quota_v2_small.gn) | 거래액 1~100원, 잔액 0~100원, 거절 상한 100원 | 20,200 | 26 / 26 | 8 + 4 + 7 + 7 | `VERIFIED` | 6/6 일치 |
+
+| 축소판 | check | verify --plain | verify | plan | compile --plain / compile | run |
+|---|---:|---:|---:|---:|---:|---:|
+| `adaptive_retransmit` | 0.326 | 1.187 | 1.112 | 7.276 | 0.476 / 0.336 | 0.395 |
+| `parcel_volume_tariff` | 0.358 | 0.934 | 0.938 | 58.763 | 0.330 / 0.411 | 0.323 |
+| `fleet_load_balance` | 0.352 | 1.875 | 2.244 | 6.571 | 0.386 / 0.973 | 0.379 |
+| `live_balance_quota` | 0.345 | 1.585 | 1.033 | 0.986 | 0.315 / 0.315 | 0.622 |
+
+### 시나리오
+
+전체 범위 33스텝과 축소 범위 22스텝에서 출력·다음 상태를 원안에서 계산한 기대값과 대조했다. 모든 스텝의 CLI 출력은 `network agrees`였다. 각 `in[...]`을 따옴표로 묶어 `run <파일>`의 인수로 전달하면 재현할 수 있다.
+
+<details>
+<summary>adaptive_retransmit · 두 배로 늘린 지연 40,000·60,000ms가 30,000ms로 포화됐다(3·4스텝). ACK가 기한 도달과 새 요청보다 우선했다.</summary>
+
+```text
+step 1: in[start_request=true, ack=false, rtt_ms=10000, delta_ms=0] state[active=false, elapsed_ms=0, delay_ms=50]
+   -> out[retry=false] next[active=true, elapsed_ms=0, delay_ms=20000]  network agrees
+step 2: in[start_request=false, ack=false, rtt_ms=25, delta_ms=19999] state[active=true, elapsed_ms=0, delay_ms=20000]
+   -> out[retry=false] next[active=true, elapsed_ms=19999, delay_ms=20000]  network agrees
+step 3: in[start_request=false, ack=false, rtt_ms=25, delta_ms=1] state[active=true, elapsed_ms=19999, delay_ms=20000]
+   -> out[retry=true] next[active=true, elapsed_ms=0, delay_ms=30000]  network agrees
+step 4: in[start_request=false, ack=false, rtt_ms=25, delta_ms=30000] state[active=true, elapsed_ms=0, delay_ms=30000]
+   -> out[retry=true] next[active=true, elapsed_ms=0, delay_ms=30000]  network agrees
+step 5: in[start_request=true, ack=true, rtt_ms=25, delta_ms=30000] state[active=true, elapsed_ms=0, delay_ms=30000]
+   -> out[retry=false] next[active=false, elapsed_ms=0, delay_ms=30000]  network agrees
+step 6: in[start_request=true, ack=false, rtt_ms=25, delta_ms=0] state[active=false, elapsed_ms=0, delay_ms=30000]
+   -> out[retry=false] next[active=true, elapsed_ms=0, delay_ms=50]  network agrees
+```
+
+</details>
+
+<details>
+<summary>parcel_volume_tariff · 직접 계산한 올림 중량을 공급해 실측 우세, 부피 우세, 동률, 최대 요금, 최저 단위를 확인했다. 4스텝의 최대 요금은 계산값 자체가 상한과 같았다.</summary>
+
+```text
+step 1: in[length_cm=10, width_cm=10, height_cm=10, measured_g=1001, remote=true, volume_kg=1, measured_kg=2] state[]
+   -> out[fee_won=2000] next[]  network agrees
+step 2: in[length_cm=50, width_cm=50, height_cm=20, measured_g=5000, remote=false, volume_kg=10, measured_kg=5] state[]
+   -> out[fee_won=7000] next[]  network agrees
+step 3: in[length_cm=100, width_cm=50, height_cm=30, measured_g=30000, remote=true, volume_kg=30, measured_kg=30] state[]
+   -> out[fee_won=21600] next[]  network agrees
+step 4: in[length_cm=200, width_cm=200, height_cm=200, measured_g=30000, remote=true, volume_kg=1600, measured_kg=30] state[]
+   -> out[fee_won=1120600] next[]  network agrees
+step 5: in[length_cm=10, width_cm=10, height_cm=10, measured_g=1000, remote=false, volume_kg=1, measured_kg=1] state[]
+   -> out[fee_won=700] next[]  network agrees
+```
+
+</details>
+
+<details>
+<summary>fleet_load_balance · 두 차량 모두 불가, B만 가능, A만 가능, B가 더 적게 남는 경우, 동일 잔여량에서 A 우선을 확인했다.</summary>
+
+```text
+step 1: in[capacity_a=25000, loaded_a=24000, capacity_b=25000, loaded_b=24500, shipment=1001] state[]
+   -> out[route=hold] next[]  network agrees
+step 2: in[capacity_a=25000, loaded_a=24000, capacity_b=25000, loaded_b=20000, shipment=1001] state[]
+   -> out[route=vehicle_b] next[]  network agrees
+step 3: in[capacity_a=25000, loaded_a=22000, capacity_b=25000, loaded_b=24500, shipment=1000] state[]
+   -> out[route=vehicle_a] next[]  network agrees
+step 4: in[capacity_a=25000, loaded_a=20000, capacity_b=25000, loaded_b=22000, shipment=3000] state[]
+   -> out[route=vehicle_b] next[]  network agrees
+step 5: in[capacity_a=25000, loaded_a=24000, capacity_b=20000, loaded_b=19000, shipment=1000] state[]
+   -> out[route=vehicle_a] next[]  network agrees
+```
+
+</details>
+
+<details>
+<summary>live_balance_quota · 잔액 0원에서 결제를 거절하고, 최대 잔액에 정확히 도달하는 충전을 허용했다. 초과 충전과 잔액 초과 결제는 거절했으며 마지막 결제로 0원이 됐다.</summary>
+
+```text
+step 1: in[event=debit, amount=1] state[balance=0]
+   -> out[new_balance=0, accepted=false] next[balance=0]  network agrees
+step 2: in[event=top_up, amount=1000000] state[balance=0]
+   -> out[new_balance=1000000, accepted=true] next[balance=1000000]  network agrees
+step 3: in[event=top_up, amount=1] state[balance=1000000]
+   -> out[new_balance=1000000, accepted=false] next[balance=1000000]  network agrees
+step 4: in[event=debit, amount=999999] state[balance=1000000]
+   -> out[new_balance=1, accepted=true] next[balance=1]  network agrees
+step 5: in[event=debit, amount=2] state[balance=1]
+   -> out[new_balance=1, accepted=false] next[balance=1]  network agrees
+step 6: in[event=debit, amount=1] state[balance=1]
+   -> out[new_balance=0, accepted=true] next[balance=0]  network agrees
+```
+
+</details>
+
+<details>
+<summary>pin_attempt_lock · 세 번째 실패로 잠기고, 네 번째 실패의 3 + 1은 3으로 포화됐다. 유효 PIN을 거절했고 관리자 재설정으로 잠금을 해제했다.</summary>
+
+```text
+step 1: in[event=invalid_pin] state[failures=0]
+   -> out[open_now=false, locked=false] next[failures=1]  network agrees
+step 2: in[event=invalid_pin] state[failures=1]
+   -> out[open_now=false, locked=false] next[failures=2]  network agrees
+step 3: in[event=invalid_pin] state[failures=2]
+   -> out[open_now=false, locked=true] next[failures=3]  network agrees
+step 4: in[event=invalid_pin] state[failures=3]
+   -> out[open_now=false, locked=true] next[failures=3]  network agrees
+step 5: in[event=valid_pin] state[failures=3]
+   -> out[open_now=false, locked=true] next[failures=3]  network agrees
+step 6: in[event=admin_reset] state[failures=3]
+   -> out[open_now=false, locked=false] next[failures=0]  network agrees
+```
+
+</details>
+
+<details>
+<summary>sample_staleness · 세 번째 누락에 오래됨으로 전환했다. 네 번째 누락의 3 + 1은 3으로 포화됐으며, 유효 표본 하나로 즉시 회복했다.</summary>
+
+```text
+step 1: in[valid_sample=false] state[age_sec=0]
+   -> out[stale=false] next[age_sec=1]  network agrees
+step 2: in[valid_sample=false] state[age_sec=1]
+   -> out[stale=false] next[age_sec=2]  network agrees
+step 3: in[valid_sample=false] state[age_sec=2]
+   -> out[stale=true] next[age_sec=3]  network agrees
+step 4: in[valid_sample=false] state[age_sec=3]
+   -> out[stale=true] next[age_sec=3]  network agrees
+step 5: in[valid_sample=true] state[age_sec=3]
+   -> out[stale=false] next[age_sec=0]  network agrees
+```
+
+</details>
+
+<details>
+<summary>adaptive_retransmit_v2_small · 80ms에서 재전송이 시작됐고, 지연 160·240ms가 120ms로 포화됐다.</summary>
+
+```text
+step 1: in[start_request=true, ack=false, rtt_ms=40, delta_ms=0] state[active=false, elapsed_ms=0, delay_ms=50]
+   -> out[retry=false] next[active=true, elapsed_ms=0, delay_ms=80]  network agrees
+step 2: in[start_request=false, ack=false, rtt_ms=25, delta_ms=79] state[active=true, elapsed_ms=0, delay_ms=80]
+   -> out[retry=false] next[active=true, elapsed_ms=79, delay_ms=80]  network agrees
+step 3: in[start_request=false, ack=false, rtt_ms=25, delta_ms=1] state[active=true, elapsed_ms=79, delay_ms=80]
+   -> out[retry=true] next[active=true, elapsed_ms=0, delay_ms=120]  network agrees
+step 4: in[start_request=false, ack=false, rtt_ms=25, delta_ms=120] state[active=true, elapsed_ms=0, delay_ms=120]
+   -> out[retry=true] next[active=true, elapsed_ms=0, delay_ms=120]  network agrees
+step 5: in[start_request=true, ack=true, rtt_ms=25, delta_ms=120] state[active=true, elapsed_ms=0, delay_ms=120]
+   -> out[retry=false] next[active=false, elapsed_ms=0, delay_ms=120]  network agrees
+step 6: in[start_request=true, ack=false, rtt_ms=25, delta_ms=0] state[active=false, elapsed_ms=0, delay_ms=120]
+   -> out[retry=false] next[active=true, elapsed_ms=0, delay_ms=50]  network agrees
+```
+
+</details>
+
+<details>
+<summary>parcel_volume_tariff_v2_small · 2000·1400·2000·4800·700원이 계산됐으며, 외부 중량 입력은 각 치수·실측과 일치했다.</summary>
+
+```text
+step 1: in[length_cm=10, width_cm=10, height_cm=10, measured_g=1001, remote=true, volume_kg=1, measured_kg=2] state[]
+   -> out[fee_won=2000] next[]  network agrees
+step 2: in[length_cm=30, width_cm=20, height_cm=10, measured_g=1000, remote=false, volume_kg=2, measured_kg=1] state[]
+   -> out[fee_won=1400] next[]  network agrees
+step 3: in[length_cm=30, width_cm=20, height_cm=10, measured_g=1500, remote=true, volume_kg=2, measured_kg=2] state[]
+   -> out[fee_won=2000] next[]  network agrees
+step 4: in[length_cm=30, width_cm=30, height_cm=30, measured_g=1500, remote=true, volume_kg=6, measured_kg=2] state[]
+   -> out[fee_won=4800] next[]  network agrees
+step 5: in[length_cm=10, width_cm=10, height_cm=10, measured_g=1000, remote=false, volume_kg=1, measured_kg=1] state[]
+   -> out[fee_won=700] next[]  network agrees
+```
+
+</details>
+
+<details>
+<summary>fleet_load_balance_v2_small · 결과는 보류, B, A, B, A였다.</summary>
+
+```text
+step 1: in[capacity_a=25, loaded_a=24, capacity_b=25, loaded_b=25, shipment=2] state[]
+   -> out[route=hold] next[]  network agrees
+step 2: in[capacity_a=25, loaded_a=24, capacity_b=25, loaded_b=20, shipment=2] state[]
+   -> out[route=vehicle_b] next[]  network agrees
+step 3: in[capacity_a=25, loaded_a=22, capacity_b=25, loaded_b=25, shipment=1] state[]
+   -> out[route=vehicle_a] next[]  network agrees
+step 4: in[capacity_a=25, loaded_a=20, capacity_b=25, loaded_b=22, shipment=3] state[]
+   -> out[route=vehicle_b] next[]  network agrees
+step 5: in[capacity_a=25, loaded_a=24, capacity_b=20, loaded_b=19, shipment=1] state[]
+   -> out[route=vehicle_a] next[]  network agrees
+```
+
+</details>
+
+<details>
+<summary>live_balance_quota_v2_small · 잔액 0원과 100원, 두 가지 초과 거래 거절을 확인했다.</summary>
+
+```text
+step 1: in[event=debit, amount=1] state[balance=0]
+   -> out[new_balance=0, accepted=false] next[balance=0]  network agrees
+step 2: in[event=top_up, amount=100] state[balance=0]
+   -> out[new_balance=100, accepted=true] next[balance=100]  network agrees
+step 3: in[event=top_up, amount=1] state[balance=100]
+   -> out[new_balance=100, accepted=false] next[balance=100]  network agrees
+step 4: in[event=debit, amount=99] state[balance=100]
+   -> out[new_balance=1, accepted=true] next[balance=1]  network agrees
+step 5: in[event=debit, amount=2] state[balance=1]
+   -> out[new_balance=1, accepted=false] next[balance=1]  network agrees
+step 6: in[event=debit, amount=1] state[balance=1]
+   -> out[new_balance=0, accepted=true] next[balance=0]  network agrees
+```
+
+</details>
+
+### plan 출력
+
+<details>
+<summary>adaptive_retransmit_v2_small</summary>
+
+```text
+depth advice : 2 hidden layer(s) - rule at line 14 assigns an arithmetic expression; fire bit * value needs the bit first (one more layer)
+lower bound  : last hidden layer needs >= 4 neurons, any depth (affine rank of the output table)
+lower bound  : 1 hidden layer needs >= 4 neurons (proven) - output rank
+upper bound  : compiler gives 37 neurons [9, 9, 9, 10] (plain compiler: 37 in 4 hidden layers)
+```
+
+</details>
+
+<details>
+<summary>parcel_volume_tariff_v2_small</summary>
+
+```text
+depth advice : 2 hidden layer(s) - rule at line 18 assigns an arithmetic expression; fire bit * value needs the bit first (one more layer)
+lower bound  : last hidden layer needs >= 1 neurons, any depth (affine rank of the output table)
+lower bound  : 1 hidden layer needs >= 1 neurons (proven) - output rank
+upper bound  : compiler gives 26 neurons [5, 6, 7, 8] (plain compiler: 26 in 4 hidden layers)
+```
+
+</details>
+
+<details>
+<summary>fleet_load_balance_v2_small</summary>
+
+```text
+depth advice : 2 hidden layer(s) - rule at line 11 combines thresholds on (-capacity_a + loaded_a + shipment), (-capacity_b + loaded_b + shipment) (own condition + earlier rules failing); two integer thresholds cannot be folded into one neuron
+lower bound  : last hidden layer needs >= 2 neurons, any depth (affine rank of the output table)
+lower bound  : 1 hidden layer needs >= 4 neurons (proven) - kink count along capacity_a with loaded_a=14, capacity_b=17, loaded_b=8, shipment=2
+upper bound  : compiler gives 17 neurons [6, 7, 4] (plain compiler: 17 in 3 hidden layers)
+```
+
+</details>
+
+<details>
+<summary>live_balance_quota_v2_small</summary>
+
+```text
+depth advice : 2 hidden layer(s) - rule at line 10 assigns an arithmetic expression; fire bit * value needs the bit first (one more layer)
+lower bound  : last hidden layer needs >= 2 neurons, any depth (affine rank of the output table)
+lower bound  : 1 hidden layer needs >= 2 neurons (proven) - output rank
+upper bound  : compiler gives 26 neurons [8, 4, 7, 7] (plain compiler: 26 in 4 hidden layers)
+```
+
+</details>
+
+<details>
+<summary>pin_attempt_lock</summary>
+
+```text
+depth advice : 2 hidden layer(s) - rule at line 9 assigns an arithmetic expression; fire bit * value needs the bit first (one more layer)
+lower bound  : last hidden layer needs >= 3 neurons, any depth (affine rank of the output table)
+lower bound  : 1 hidden layer needs >= 3 neurons (proven) - output rank
+upper bound  : compiler gives 28 neurons [7, 7, 6, 8] (plain compiler: 28 in 4 hidden layers)
+```
+
+</details>
+
+<details>
+<summary>sample_staleness</summary>
+
+```text
+depth advice : 2 hidden layer(s) - rule at line 8 assigns an arithmetic expression; fire bit * value needs the bit first (one more layer)
+lower bound  : last hidden layer needs >= 2 neurons, any depth (affine rank of the output table)
+lower bound  : 1 hidden layer needs >= 2 neurons (proven) - output rank
+upper bound  : compiler gives 14 neurons [4, 4, 6] (plain compiler: 14 in 3 hidden layers)
+```
+
+</details>
+
+### 2차 후속 조치 (사람 + Claude)
+- **기호적 검증 300초 초과 → 해결.** ReLU마다 켜짐 변수를 두고, 출력 칸·방향·발동 규칙별로 나눠 묻도록 바꿨다.
+  전체 범위 `fleet_load_balance_v2` 0.2초, `live_balance_quota_v2` 0.6초, `adaptive_retransmit_v2` 0.2초, `parcel_volume_tariff_v2` 0.1초에 `VERIFIED (symbolic)`.
+- **`plan` 5분 초과 → 해결.** 1층 하한 계산이 큰 범위의 모든 값을 훑던 것을 연속 구간 창(최대 2,000개)으로 제한했다(하한은 그대로 유효). 위 네 문제 3~9초.
+- **남은 과제**: 산술 문법을 최적화 컴파일러가 다루지 못해, enum 우회판+최적화보다 망이 크다(PIN 잠금 28 vs 7, 표본 누락 14 vs 3).

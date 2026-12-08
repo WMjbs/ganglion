@@ -1,0 +1,197 @@
+"""Arithmetic extension: linear conditions, expression assignments, int states."""
+import os
+import random
+import unittest
+
+from ganglion.ast import Cmp, GangError, LinCmp, LinExpr, fmt_lin
+from ganglion.compiler import compile_program
+from ganglion.interp import initial_state, step
+from ganglion.optimize import compile_best
+from ganglion.parser import parse, parse_file
+from ganglion.symbolic import symbolic_verify
+from ganglion.verify import verify
+
+EXAMPLES = os.path.join(os.path.dirname(__file__), "..", "examples")
+
+HEAD = "ganglion t\ninput a : int[-3..5]\ninput b : int[0..4]\ninput g : bool\nstate n : int[0..7]\noutput o : int[-2..9]\n"
+
+
+def cond_of(text):
+    return parse(HEAD + f"rule {text} -> o = 1").rules[0].cond
+
+
+class TestParse(unittest.TestCase):
+    def test_normalization(self):
+        cases = {
+            "a > b": LinCmp((("a", 1), ("b", -1)), ">=", 1),
+            "a < b": LinCmp((("a", -1), ("b", 1)), ">=", 1),
+            "2*a + b >= n + 3": LinCmp((("a", 2), ("b", 1), ("n", -1)), ">=", 3),
+            "2*a + 2*b >= 5": LinCmp((("a", 1), ("b", 1)), ">=", 3),   # gcd, ceil(5/2)
+            "-a == b - 1": LinCmp((("a", 1), ("b", 1)), "==", 1),      # sign-normalized
+            "a - b != 2": LinCmp((("a", 1), ("b", -1)), "!=", 2),
+            "2*a >= 5": Cmp("a", ">=", 3),                              # one variable -> Cmp
+            "-a <= -2": Cmp("a", ">=", 2),
+            "3 - a > 0": Cmp("a", "<=", 2),
+            "a + a == 4": Cmp("a", "==", 2),
+            "a < 3": Cmp("a", "<", 3),                                  # plain form kept as written
+            "a + b - b >= 1": Cmp("a", ">=", 1),
+        }
+        for text, want in cases.items():
+            with self.subTest(text=text):
+                self.assertEqual(cond_of(text), want)
+
+    def test_assignments(self):
+        p = parse(HEAD + "rule g -> n = n + 1, o = a - b + 2\nrule a > 0 -> o = 3, n = 2*b\nelse -> o = n")
+        self.assertEqual(p.rules[0].assigns, {"n": LinExpr((("n", 1),), 1), "o": LinExpr((("a", 1), ("b", -1)), 2)})
+        self.assertEqual(p.rules[1].assigns["o"], 3)
+        self.assertEqual(p.rules[2].assigns["o"], LinExpr((("n", 1),), 0))
+
+    def test_errors(self):
+        bad = [
+            ("rule g + a >= 1 -> o = 1", "int variables only"),
+            ("rule a >= 1 -> o = a * b", "expected a number after '*'"),
+            ("rule a - a >= 0 -> o = 1", "always true or always false"),
+            ("rule 2*a == 3 -> o = 1", "never be equal"),
+            ("rule a > b -> o = g", "int variables only"),
+            ("rule a > o -> o = 1", "cannot read output"),
+            ("rule a > 1 -> o = o + 1", "cannot read output"),
+            ("rule a + b -> o = 1", "expected a comparison"),
+            ("rule a > b -> g = a", "cannot assign to input"),
+            ("rule a == true -> o = 1", "compare it with a number"),
+            ("rule a >= 1 -> o = 12", "not a value"),
+        ]
+        for tail, msg in bad:
+            with self.subTest(tail=tail):
+                with self.assertRaises(GangError) as cm:
+                    parse(HEAD + tail)
+                self.assertIn(msg, str(cm.exception))
+
+    def test_fmt_lin(self):
+        self.assertEqual(fmt_lin((("a", 2), ("b", -1)), 3), "2*a - b + 3")
+        self.assertEqual(fmt_lin((("a", -1),)), "-a")
+        self.assertEqual(fmt_lin((), -4), "-4")
+
+
+class TestSemantics(unittest.TestCase):
+    def test_saturation(self):
+        p = parse(HEAD + "rule g -> n = n + 3, o = 2*a - b\nelse -> n = n - 2, o = a - 10")
+        self.assertEqual(step(p, {"a": 5, "b": 0, "g": True}, {"n": 6}), ({"o": 9}, {"n": 7}))   # 10 -> 9, 9 -> 7
+        self.assertEqual(step(p, {"a": -3, "b": 4, "g": False}, {"n": 1}), ({"o": -2}, {"n": 0}))  # -13 -> -2, -1 -> 0
+
+    def test_int_state_keeps_value(self):
+        p = parse(HEAD + "rule g -> n = n + 1\nelse -> o = n")
+        s = initial_state(p)
+        for g in (True, True, False, True):
+            out, s = step(p, {"a": 0, "b": 0, "g": g}, s)
+        self.assertEqual(s["n"], 3)
+        self.assertEqual(out["o"], -2)  # default (lowest value) when the else rule did not fire
+
+    def test_parking_example(self):
+        p = parse_file(os.path.join(EXAMPLES, "parking.gn"))
+        s = initial_state(p)
+        seen = []
+        # capacity drops below the count at step 5: free = 0 - 1 saturates at 0
+        for car_in, car_out, cap in [(1, 0, 2), (1, 0, 2), (1, 0, 2), (0, 1, 2), (0, 0, 0), (0, 1, 0), (0, 1, 0)]:
+            out, s = step(p, {"car_in": bool(car_in), "car_out": bool(car_out), "capacity": cap}, s)
+            seen.append((out["gate"], out["free"], s["count"]))
+        self.assertEqual(seen, [("open", 1, 1), ("open", 0, 2), ("closed", 0, 2), ("closed", 1, 1),
+                                ("closed", 0, 1), ("closed", 0, 0), ("closed", 0, 0)])
+
+
+def random_program(rng):
+    ints, lines = [], ["ganglion f"]
+    for i in range(rng.randint(1, 3)):
+        lo = rng.randint(-4, 2)
+        lines.append(f"input x{i} : int[{lo}..{lo + rng.randint(1, 5)}]")
+        ints.append(f"x{i}")
+    lines.append("input g : bool")
+    for i in range(rng.randint(0, 2)):
+        lo = rng.randint(-3, 1)
+        hi = lo + rng.randint(1, 4)
+        lines.append(f"state s{i} : int[{lo}..{hi}] = {rng.randint(lo, hi)}")
+        ints.append(f"s{i}")
+    lo = rng.randint(-5, 0)
+    hi = lo + rng.randint(2, 8)
+    lines.append(f"output o : int[{lo}..{hi}] = {rng.randint(lo, hi)}")
+
+    def lin():
+        parts = [f"{rng.choice([1, 2, -1, 3, -2])}*{v}" for v in rng.sample(ints, rng.randint(1, len(ints)))]
+        return " + ".join(parts + [str(rng.randint(0, 3))]).replace("+ -", "- ")
+
+    def cond():
+        a = f"{lin()} {rng.choice(['<', '<=', '>', '>=', '==', '!='])} {rng.randint(-3, 5)}"
+        return f"{a} && g" if rng.random() < 0.3 else a
+
+    def assigns():
+        out = [f"o = {lin()}"]
+        out += [f"{v} = {lin()}" for v in ints if v.startswith("s") and rng.random() < 0.5]
+        return ", ".join(out)
+
+    for _ in range(rng.randint(1, 3)):
+        lines.append(f"rule {cond()} -> {assigns()}")
+    lines.append(f"else -> {assigns()}")
+    return "\n".join(lines)
+
+
+class TestCompile(unittest.TestCase):
+    def test_parking_exact(self):
+        p = parse_file(os.path.join(EXAMPLES, "parking.gn"))
+        for net in (compile_program(p), compile_best(p)):
+            rep = verify(p, net)
+            self.assertTrue(rep.ok and rep.exhaustive, rep.summary())
+            self.assertEqual(symbolic_verify(p, net).status, "proved")
+
+    def test_random_programs_exact(self):
+        # compiled networks equal the interpreter everywhere; the symbolic verifier agrees
+        rng = random.Random(11)
+        done = 0
+        while done < 60:
+            try:
+                p = parse(random_program(rng))
+            except GangError:
+                continue  # e.g. a comparison that is always true
+            net = compile_program(p)
+            rep = verify(p, net)
+            self.assertTrue(rep.ok and rep.exhaustive, rep.summary())
+            if done % 6 == 0:
+                self.assertEqual(symbolic_verify(p, net).status, "proved")
+            done += 1
+
+    def test_symbolic_finds_broken_arithmetic(self):
+        # a network that forgets to saturate must be rejected by both verifiers
+        p = parse(HEAD + "rule g -> n = n + 1\nelse -> o = a + b")
+        q = parse(HEAD.replace("int[0..7]", "int[0..8]")
+                  + "rule g -> n = n + 1\nelse -> o = a + b")
+        wrong = compile_program(q)
+        right = compile_program(p)
+        wrong.input_labels, wrong.output_labels = right.input_labels, right.output_labels
+        self.assertFalse(verify(p, wrong).ok)
+        rep = symbolic_verify(p, wrong)
+        self.assertEqual(rep.status, "counterexample")
+        self.assertEqual(rep.example.state["n"], 7)  # only the saturating step differs
+
+    def test_large_ranges_symbolic(self):
+        # far beyond exhaustive checking: the proof is symbolic
+        p = parse("""
+            ganglion big
+            input cap_a : int[1..25000]
+            input load_a : int[0..25000]
+            input cap_b : int[1..25000]
+            input load_b : int[0..25000]
+            input ship : int[1..25000]
+            output route : {hold, a, b}
+            output left : int[0..25000]
+            rule ship > cap_a - load_a && ship > cap_b - load_b -> route = hold
+            rule ship > cap_a - load_a -> route = b, left = cap_b - load_b - ship
+            rule ship > cap_b - load_b -> route = a, left = cap_a - load_a - ship
+            rule cap_a - load_a <= cap_b - load_b -> route = a, left = cap_a - load_a - ship
+            else -> route = b, left = cap_b - load_b - ship
+        """)
+        net = compile_program(p)
+        self.assertEqual(symbolic_verify(p, net).status, "proved")
+        out, _ = step(p, {"cap_a": 100, "load_a": 30, "cap_b": 50, "load_b": 0, "ship": 60}, {})
+        self.assertEqual(out, {"route": "a", "left": 10})
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -33,7 +33,7 @@ from typing import Optional
 
 import numpy as np
 
-from .ast import And, BoolT, Cmp, EnumT, IntT, Not, Or, Program, Ref
+from .ast import And, BoolT, Cmp, EnumT, IntT, LinCmp, Not, Or, Program, Ref
 from .codec import input_labels, output_labels
 from .compiler import CompileError
 from .network import Layer, Network
@@ -1062,12 +1062,37 @@ def global_select(prog: Program, variant_polys, hint_polys, time_limit: float = 
     return out
 
 
+def uses_arithmetic(prog: Program) -> bool:
+    """Linear conditions, expression assignments or int states (plain compiler only, for now)."""
+    from .ast import LinExpr
+
+    def walk(e):
+        if isinstance(e, LinCmp):
+            return True
+        if isinstance(e, Not):
+            return walk(e.expr)
+        if isinstance(e, (And, Or)):
+            return any(walk(x) for x in e.items)
+        return False
+
+    return (any(isinstance(v.type, IntT) for v in prog.states)
+            or any(r.cond is not None and walk(r.cond) for r in prog.rules)
+            or any(isinstance(x, LinExpr) for r in prog.rules for x in r.assigns.values()))
+
+
+def _require_supported(prog: Program) -> None:
+    if uses_arithmetic(prog):
+        raise CompileError("optimizer: arithmetic (linear conditions, expression assignments, int states) "
+                           "is handled by the plain compiler")
+
+
 def compile_optimized(prog: Program, keep: int = 6, global_time: float = 0.0,
                       orders: int = 4, order_budget: float = 3.0) -> Network:
     """Deterministic.  The greedy rewrite rules depend on the visiting order, so when a build is quick
     (< order_budget seconds) a few more fixed orders are tried and the smallest network wins."""
     import time
     global _SALT
+    _require_supported(prog)
     best = None
     for salt in range(orders):
         _SALT = salt

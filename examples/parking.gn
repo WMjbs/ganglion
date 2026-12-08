@@ -1,0 +1,19 @@
+// Parking garage: count cars, open the entry gate only while there is room.
+// Shows the arithmetic extension: an int state used as a counter, comparison
+// between two variables, and assigned expressions (results saturate at the
+// declared range, so the counter cannot run below 0 or above 20).
+ganglion parking
+
+input  car_in   : bool          // a car is at the entry sensor
+input  car_out  : bool          // a car passed the exit sensor
+input  capacity : int[0..20]    // spaces open today (can be lowered at any time)
+
+state  count    : int[0..20] = 0
+
+output gate     : {closed, open} = closed
+output free     : int[0..20] = 0
+
+rule car_in && !car_out && count < capacity -> count = count + 1, gate = open, free = capacity - count - 1
+rule car_out && !car_in && count > 0        -> count = count - 1, free = capacity - count + 1
+rule car_in && car_out                      -> gate = open, free = capacity - count
+else                                        -> free = capacity - count

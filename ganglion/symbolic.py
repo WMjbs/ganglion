@@ -23,7 +23,7 @@ from typing import Optional
 
 import numpy as np
 
-from .ast import And, BoolT, Cmp, EnumT, IntT, Not, Or, Program, Ref, domain_size
+from .ast import And, BoolT, Cmp, EnumT, IntT, LinCmp, LinExpr, Not, Or, Program, Ref, domain_size, lin_range
 from .codec import DecodeError, decode, encode, encode_value, input_labels, output_labels
 from .interp import step
 from .network import Network
@@ -103,6 +103,17 @@ def symbolic_verify(prog: Program, net: Network, time_limit: float = 300.0, work
                 m.AddBoolOr(items).OnlyEnforceIf(t)
                 m.AddBoolAnd([i.Not() for i in items]).OnlyEnforceIf(t.Not())
             return t
+        if isinstance(e, LinCmp):
+            h = sum(c * var[n] for n, c in e.terms)
+            t = m.NewBoolVar("")
+            if e.op == ">=":
+                m.Add(h >= e.const).OnlyEnforceIf(t)
+                m.Add(h < e.const).OnlyEnforceIf(t.Not())
+            else:
+                same = e.op == "=="
+                m.Add(h == e.const).OnlyEnforceIf(t if same else t.Not())
+                m.Add(h != e.const).OnlyEnforceIf(t.Not() if same else t)
+            return t
         assert isinstance(e, Cmp)
         t_ = prog.var(e.name).type
         h = var[e.name]
@@ -152,6 +163,19 @@ def symbolic_verify(prog: Program, net: Network, time_limit: float = 300.0, work
         state_units[v.name] = units[pos:pos + n]
         pos += n
 
+    types = {v.name: v.type for v in prog.inputs + prog.states}
+
+    def clamped(x, t):
+        """min(max(sum(coef * var) + const, lo), hi) as a CP-SAT variable."""
+        rlo, rhi = lin_range(x.terms, x.const, types)
+        raw = m.NewIntVar(rlo, rhi, "")
+        m.Add(raw == sum(c * var[n] for n, c in x.terms) + x.const)
+        up = m.NewIntVar(max(rlo, t.lo), max(rhi, t.lo), "")
+        m.AddMaxEquality(up, [raw, t.lo])
+        out = m.NewIntVar(t.lo, t.hi, "")
+        m.AddMinEquality(out, [up, t.hi])
+        return out
+
     def pin(evars, fire, vec_or_exprs):
         for ev, target in zip(evars, vec_or_exprs):
             m.Add(ev == target).OnlyEnforceIf(fire)
@@ -163,7 +187,9 @@ def symbolic_verify(prog: Program, net: Network, time_limit: float = 300.0, work
             evars = [m.NewIntVar(lo, hi, "") for _ in range(n)]
             for f, r in fires:
                 assigns = r.assigns if r is not None else {}
-                if v.name in assigns:
+                if v.name in assigns and isinstance(assigns[v.name], LinExpr):
+                    pin(evars, f, [clamped(assigns[v.name], v.type)])
+                elif v.name in assigns:
                     pin(evars, f, encode_value(v.type, assigns[v.name]))
                 elif kind == "output":
                     pin(evars, f, encode_value(v.type, v.default))
@@ -191,31 +217,46 @@ def symbolic_verify(prog: Program, net: Network, time_limit: float = 300.0, work
             elif hi <= 0:
                 nxt.append((0, 0, 0))
             else:
-                zv = m.NewIntVar(lo, hi, "")
-                m.Add(zv == z)
+                # explicit on/off literal per ReLU: the solver branches on activation patterns
+                # instead of on huge integer domains
+                on = m.NewBoolVar("")
                 hv = m.NewIntVar(0, hi, "")
-                m.AddMaxEquality(hv, [zv, 0])
+                m.Add(hv == z).OnlyEnforceIf(on)
+                m.Add(z >= 1).OnlyEnforceIf(on)
+                m.Add(hv == 0).OnlyEnforceIf(on.Not())
+                m.Add(z <= 0).OnlyEnforceIf(on.Not())
                 nxt.append((hv, 0, hi))
         cur = nxt
 
     # ------------------------------------------------------------ "some unit differs"
-    diffs = []
-    for (y, lo, hi), e in zip(cur, expected):
-        d = m.NewBoolVar("")
-        m.Add(y != e).OnlyEnforceIf(d)
-        diffs.append(d)
-    m.AddBoolOr(diffs)
-
-    solver = cp_model.CpSolver()
-    solver.parameters.max_time_in_seconds = time_limit
-    solver.parameters.num_workers = workers
-    st = solver.Solve(m)
-    secs = time.time() - t0
+    # One small question per output unit and direction (y > e, then y < e) is much easier for
+    # CP-SAT than one big disjunction: each subproblem is a single linear inequality.
     space = _space(prog)
-    if st == cp_model.INFEASIBLE:
+    solver = cp_model.CpSolver()
+    solver.parameters.num_workers = workers
+    found = None
+    # also split on which rule fires: inside one case the expected value is a single affine function
+    cases = [f for f, _ in fires]
+    for (y, lo, hi), e in zip(cur, expected):
+        for sign, f in ((s_, f_) for s_ in (1, -1) for f_ in cases):
+            left = time_limit - (time.time() - t0)
+            if left <= 0:
+                return SymReport("unknown", space, time.time() - t0, detail="time limit")
+            sub = m.clone()
+            sub.Add(sign * (y - e) >= 1)
+            sub.AddBoolAnd([f])
+            solver.parameters.max_time_in_seconds = left
+            st = solver.Solve(sub)
+            if st in (cp_model.FEASIBLE, cp_model.OPTIMAL):
+                found = solver
+                break
+            if st != cp_model.INFEASIBLE:
+                return SymReport("unknown", space, time.time() - t0, detail=solver.StatusName(st).lower())
+        if found:
+            break
+    secs = time.time() - t0
+    if found is None:
         return SymReport("proved", space, secs)
-    if st not in (cp_model.FEASIBLE, cp_model.OPTIMAL):
-        return SymReport("unknown", space, secs, detail=solver.StatusName(st).lower())
 
     # read the counterexample back and confirm it concretely (never trust the model blindly)
     def value_of(v):

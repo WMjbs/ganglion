@@ -1,0 +1,15 @@
+// Reduced ranges for the TASK2 scaling comparison.
+ganglion fleet_load_balance_v2_small
+
+input capacity_a : int[1..25]
+input loaded_a : int[0..25]
+input capacity_b : int[1..25]
+input loaded_b : int[0..25]
+input shipment : int[1..25]
+output route : {hold, vehicle_a, vehicle_b}
+
+rule shipment > capacity_a - loaded_a && shipment > capacity_b - loaded_b -> route = hold
+rule shipment > capacity_a - loaded_a                                      -> route = vehicle_b
+rule shipment > capacity_b - loaded_b                                      -> route = vehicle_a
+rule capacity_a - loaded_a <= capacity_b - loaded_b                        -> route = vehicle_a
+else                                                                       -> route = vehicle_b

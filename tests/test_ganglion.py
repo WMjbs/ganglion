@@ -66,14 +66,31 @@ class TestPrimitives(unittest.TestCase):
     def test_ge_exact_on_range(self):
         for lo, hi in [(0, 10), (-5, 5), (3, 3)]:
             for c in range(lo - 2, hi + 3):
-                b = Builder(["x"], [lo >= 0])
+                b = Builder(["x"], [(lo, hi)])
                 net = b.finalize([b.GE(b.unit(0), c, lo, hi)], ["x"], ["ge"])
                 for x in range(lo, hi + 1):
                     self.assertEqual(int(net.forward([x])[0]), int(x >= c), (lo, hi, c, x))
 
+    def test_mulbit_mulclamp_and_negative_relay(self):
+        # bit * v and bit * clamp(v, L, H), with v possibly negative and the bit made deeper
+        # than v so that v's inputs must be relayed (ReLU(x - lo) + lo)
+        for L, H in [(-2, 3), (0, 9), (-9, -1), (-20, 20)]:
+            b = Builder(["x", "y", "g"], [(-4, 6), (0, 5), (0, 1)])
+            x, y, g = b.unit(0), b.unit(1), b.unit(2)
+            bit = b.AND([g, b.GE(y, 2, 0, 5)])  # level 2
+            v = x * 2 - y + 1
+            outs = [b.MULBIT(bit, v), b.MULCLAMP(bit, v, L, H), b.CLAMP(v, L, H), x]
+            net = b.finalize(outs, ["x", "y", "g"], ["mul", "mulclamp", "clamp", "x"])
+            for xv, yv, gv in itertools.product(range(-4, 7), range(0, 6), (0, 1)):
+                bv = int(gv and yv >= 2)
+                vv = 2 * xv - yv + 1
+                cv = max(L, min(H, vv))
+                self.assertEqual([int(t) for t in net.forward([xv, yv, gv])], [bv * vv, bv * cv, cv, xv],
+                                 (L, H, xv, yv, gv))
+
     def test_and_or_truth_tables(self):
         for k in (2, 3):
-            b = Builder([f"b{i}" for i in range(k)], [True] * k)
+            b = Builder([f"b{i}" for i in range(k)], [(0, 1)] * k)
             units = [b.unit(i) for i in range(k)]
             net = b.finalize([b.AND(units), b.OR(units)], [f"b{i}" for i in range(k)], ["and", "or"])
             for bits in itertools.product([0, 1], repeat=k):

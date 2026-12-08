@@ -7,19 +7,27 @@ Grammar (newlines are not significant):
     type     := "bool" | "int" "[" INT ".." INT "]" | "{" IDENT ("," IDENT)* "}"
     rule     := "rule" expr "->" assigns
     else     := "else" "->" assigns
-    assigns  := IDENT "=" value ("," IDENT "=" value)*
+    assigns  := IDENT "=" rhs ("," IDENT "=" rhs)*
+    rhs      := "true" | "false" | lin
     expr     := and ("||" and)*
     and      := unary ("&&" unary)*
-    unary    := "!" unary | "(" expr ")" | IDENT CMP value | IDENT
-    value    := "true" | "false" | INT | IDENT
+    unary    := "!" unary | "(" expr ")" | lin CMP rhs | IDENT
+    lin      := ("-" | "+")? term (("+" | "-") term)*
+    term     := INT | INT "*" IDENT | IDENT "*" INT | IDENT
+    value    := "true" | "false" | "-"? INT | IDENT
+
+Arithmetic is linear and over int variables only.  A comparison between linear
+expressions is normalized to sum(coef * var) >= / == / != const; assigning an
+expression to an int target clamps the result to the target's declared range.
 """
 from __future__ import annotations
 
 import re
+from math import gcd
 from dataclasses import dataclass
 
 from .ast import (
-    And, BoolT, Cmp, EnumT, GangError, IntT, Not, Or, Program, Ref, Rule, Var,
+    And, BoolT, Cmp, EnumT, GangError, IntT, LinCmp, LinExpr, Not, Or, Program, Ref, Rule, Var,
     first_value, fmt_value, value_ok,
 )
 
@@ -29,7 +37,7 @@ _TOKEN_RE = re.compile(
   | (?P<comment>//[^\n]*|/\*.*?\*/)
   | (?P<num>\d+)
   | (?P<ident>[A-Za-z_][A-Za-z0-9_]*)
-  | (?P<op>->|\.\.|==|!=|<=|>=|&&|\|\||[<>!=:,\[\]{}()\-])
+  | (?P<op>->|\.\.|==|!=|<=|>=|&&|\|\||[<>!=:,\[\]{}()\-+*])
     """,
     re.VERBOSE | re.DOTALL,
 )
@@ -183,7 +191,7 @@ class _Parser:
             self.expect("=")
             if name.text in out:
                 raise GangError(f"{name.text} assigned twice in one rule", name.line)
-            out[name.text] = (self.value(), name.line)
+            out[name.text] = (self.rhs(), name.line)
             if not self.at(","):
                 return out
             self.next()
@@ -211,12 +219,71 @@ class _Parser:
             e = self.expr()
             self.expect(")")
             return e
-        name = self.ident()
+        line = self.peek().line
+        lhs = self.lin()
         t = self.peek()
         if t.kind == "op" and t.text in CMP_OPS:
             self.next()
-            return _Located(Cmp(name.text, t.text, self.value()), name.line)
-        return _Located(Ref(name.text), name.line)
+            return _Located(_RawCmp(lhs, t.text, self.rhs()), line)
+        if lhs.bare() is None:
+            raise GangError(f"expected a comparison after an arithmetic expression, got {t.text!r}", t.line)
+        return _Located(Ref(lhs.bare()), line)
+
+    def rhs(self):
+        if self.at("true") or self.at("false"):
+            return self.next().text == "true"
+        return self.lin()
+
+    def lin(self) -> "_Lin":
+        terms, const, sign = [], 0, 1
+        if self.at("-") or self.at("+"):
+            sign = -1 if self.next().text == "-" else 1
+        while True:
+            k, name = self.term()
+            if name is None:
+                const += sign * k
+            else:
+                terms.append((name, sign * k))
+            if not (self.at("+") or self.at("-")):
+                return _Lin(tuple(terms), const)
+            sign = -1 if self.next().text == "-" else 1
+
+    def term(self):
+        t = self.next()
+        if t.kind == "num":
+            if self.at("*"):
+                self.next()
+                return int(t.text), self.ident().text
+            return int(t.text), None
+        if t.kind == "ident":
+            if self.at("*"):
+                self.next()
+                k = self.next()
+                if k.kind != "num":
+                    raise GangError(f"expected a number after '*', got {k.text!r} (only linear arithmetic)", k.line)
+                return int(k.text), t.text
+            return 1, t.text
+        raise GangError(f"expected a number or a name, got {t.text or 'end of file'!r}", t.line)
+
+
+@dataclass(frozen=True)
+class _Lin:
+    """Parsed linear expression before type checking."""
+    terms: tuple  # ((name, coef), ...) in source order, may repeat names
+    const: int
+
+    def bare(self):
+        """The name if this is just a name, else None."""
+        if self.const == 0 and len(self.terms) == 1 and self.terms[0][1] == 1:
+            return self.terms[0][0]
+        return None
+
+
+@dataclass(frozen=True)
+class _RawCmp:
+    lhs: _Lin
+    op: str
+    rhs: object  # _Lin or bool
 
 
 @dataclass(frozen=True)
@@ -228,7 +295,95 @@ class _Located:
 
 # ---------------------------------------------------------------- checking
 
+def _int_terms(terms, prog: Program, line: int, what: str) -> dict:
+    """Combine repeated names; every name must be a readable int variable."""
+    out = {}
+    for name, c in terms:
+        var = prog.var(name)
+        if var is None:
+            raise GangError(f"unknown name {name}", line)
+        if var.kind == "output":
+            raise GangError(f"{what} cannot read output {name}", line)
+        if not isinstance(var.type, IntT):
+            raise GangError(f"{name} is {var.type}; arithmetic works on int variables only", line)
+        out[name] = out.get(name, 0) + c
+    return {n: c for n, c in out.items() if c}
+
+
+def _linear_cond(lhs, op: str, rhs, prog: Program, line: int):
+    """lhs op rhs over int variables -> Cmp (one variable) or normalized LinCmp."""
+    if isinstance(rhs, bool):
+        raise GangError("arithmetic cannot be compared with true/false", line)
+    terms = _int_terms(lhs.terms, prog, line, "conditions")
+    for n, c in _int_terms(rhs.terms, prog, line, "conditions").items():
+        terms[n] = terms.get(n, 0) - c
+    terms = {n: c for n, c in terms.items() if c}
+    k = rhs.const - lhs.const
+    if not terms:
+        raise GangError("comparison has no variables left (it is always true or always false)", line)
+    if op in ("<=", "<"):
+        terms, k, op = {n: -c for n, c in terms.items()}, -k, (">=" if op == "<=" else ">")
+    if op == ">":
+        k, op = k + 1, ">="
+    g = 0
+    for c in terms.values():
+        g = gcd(g, abs(c))
+    if op == ">=":
+        k = -((-k) // g)  # ceil(k / g)
+    else:
+        if k % g:
+            raise GangError("comparison can never be equal (coefficients and constant share no solution)", line)
+        k //= g
+        if min(terms) and terms[min(terms)] < 0:
+            terms, k = {n: -c for n, c in terms.items()}, -k
+    terms = {n: c // g for n, c in terms.items()}
+    if len(terms) == 1:
+        (name, c), = terms.items()
+        if op == ">=" and c < 0:
+            return Cmp(name, "<=", -k)
+        return Cmp(name, op, k * c)  # c is +1 here (== / != were sign-normalized)
+    return LinCmp(tuple(sorted(terms.items())), op, k)
+
+
+def _resolve_cmp(raw: _RawCmp, prog: Program, line: int):
+    lhs, op, rhs = raw.lhs, raw.op, raw.rhs
+    name = lhs.bare()
+    var = prog.var(name) if name is not None else None
+    if var is not None and not isinstance(var.type, IntT):
+        if isinstance(rhs, bool):
+            return Cmp(name, op, rhs)
+        if isinstance(var.type, EnumT) and rhs.bare() is not None:
+            return Cmp(name, op, rhs.bare())
+        raise GangError(f"{name} is {var.type}; compare it with one of its values", line)
+    if name is not None and (isinstance(rhs, bool) or not rhs.terms):
+        return Cmp(name, op, rhs if isinstance(rhs, bool) else rhs.const)  # plain `x op value`, kept as written
+    return _linear_cond(lhs, op, rhs, prog, line)
+
+
+def _resolve_value(raw, var, prog: Program, line: int):
+    """Assigned value: bool, enum member, int constant or LinExpr (int targets)."""
+    if isinstance(raw, bool):
+        return raw
+    if isinstance(var.type, EnumT):
+        if raw.bare() is None:
+            raise GangError(f"{var.name} is an enum; assign one of its values", line)
+        return raw.bare()
+    if isinstance(var.type, BoolT):
+        raise GangError(f"{var.name} is bool; assign true or false", line)
+    if not raw.terms:
+        return raw.const
+    terms = _int_terms(raw.terms, prog, line, "assignments")
+    if not terms:
+        return raw.const
+    return LinExpr(tuple(sorted(terms.items())), raw.const)
+
+
 def _check_expr(e, prog: Program):
+    if isinstance(e, _Located) and isinstance(e.node, _RawCmp):
+        node = _resolve_cmp(e.node, prog, e.line)
+        if not isinstance(node, Cmp):
+            return node
+        e = _Located(node, e.line)
     if isinstance(e, _Located):
         node, line = e.node, e.line
         var = prog.var(node.name)
@@ -277,6 +432,10 @@ def check(prog: Program) -> Program:
                 raise GangError(f"unknown name {name}", line)
             if var.kind == "input":
                 raise GangError(f"cannot assign to input {name}", line)
+            val = _resolve_value(val, var, prog, line)
+            if isinstance(val, LinExpr):
+                clean[name] = val
+                continue
             if not value_ok(var.type, val):
                 raise GangError(f"{fmt_value(val)} is not a value of {name} : {var.type}", line)
             clean[name] = val

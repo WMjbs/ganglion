@@ -30,7 +30,7 @@ import random
 from dataclasses import dataclass
 from fractions import Fraction
 
-from .ast import And, Cmp, IntT, Not, Or, Program, Ref, domain, domain_size
+from .ast import And, Cmp, IntT, LinCmp, LinExpr, Not, Or, Program, Ref, domain, domain_size, fmt_lin
 from .codec import encode_outputs
 from .interp import step
 
@@ -98,8 +98,11 @@ class LineBound:
     fixed: dict = None  # values of the other variables on the witness line
 
 
-def one_layer_lower_bound(prog: Program, max_lines: int = 5000, seed: int = 0) -> LineBound:
-    """Proven lower bound on hidden neurons for any 1-hidden-layer ReLU network."""
+def one_layer_lower_bound(prog: Program, max_lines: int = 5000, seed: int = 0,
+                          budget: int = 400_000, window: int = 2000) -> LineBound:
+    """Proven lower bound on hidden neurons for any 1-hidden-layer ReLU network.
+    Large ranges are cut to windows of consecutive values (kinks on a window <= kinks on the
+    whole line, so the bound stays valid) and about `budget` interpreter steps are spent per variable."""
     rng = random.Random(seed)
     vars_ = prog.inputs + prog.states
     best = LineBound(0)
@@ -107,15 +110,19 @@ def one_layer_lower_bound(prog: Program, max_lines: int = 5000, seed: int = 0) -
         if not isinstance(v.type, IntT) or domain_size(v.type) < 3:
             continue
         others = [u for u in vars_ if u is not v]
+        full = domain(v.type)
+        width = min(len(full), window)
+        lines_cap = max(1, min(max_lines, budget // width))
         n_lines = 1
         for u in others:
             n_lines *= domain_size(u.type)
-        if n_lines <= max_lines:
+        if n_lines <= lines_cap and width == len(full):
             combos = itertools.product(*(domain(u.type) for u in others))
         else:
-            combos = (tuple(rng.choice(domain(u.type)) for u in others) for _ in range(max_lines))
-        xs = domain(v.type)
+            combos = (tuple(_pick(rng, u.type) for u in others) for _ in range(lines_cap))
         for combo in combos:
+            start = rng.randrange(len(full) - width + 1) if width < len(full) else 0
+            xs = full[start:start + width]
             fixed = dict(zip((u.name for u in others), combo))
             ins = {u.name: fixed[u.name] for u in prog.inputs if u is not v}
             st = {u.name: fixed[u.name] for u in prog.states}
@@ -127,6 +134,12 @@ def one_layer_lower_bound(prog: Program, max_lines: int = 5000, seed: int = 0) -
     return best
 
 
+def _pick(rng, t):
+    if isinstance(t, IntT) and domain_size(t) > 10_000:
+        return rng.randint(t.lo, t.hi)  # no need to build a huge list
+    return rng.choice(domain(t))
+
+
 # ------------------------------------------------------------------ depth advice
 
 def _int_vars(e, prog: Program) -> set:
@@ -135,6 +148,8 @@ def _int_vars(e, prog: Program) -> set:
     if isinstance(e, Cmp):
         t = prog.var(e.name).type
         return {e.name} if isinstance(t, IntT) and domain_size(t) > 2 else set()
+    if isinstance(e, LinCmp):  # one threshold on one affine function
+        return {"(" + fmt_lin(e.terms) + ")"}
     if isinstance(e, Not):
         return _int_vars(e.expr, prog)
     if isinstance(e, (And, Or)):
@@ -151,6 +166,13 @@ class DepthAdvice:
 def depth_advice(prog: Program) -> DepthAdvice:
     """A rule fires when its condition holds AND every earlier condition fails, so its
     effective condition mixes its own variables with those of earlier rules."""
+    for r in prog.rules:
+        if any(isinstance(x, LinExpr) for x in r.assigns.values()):
+            where = f"line {r.line}" if r.cond is not None else "else"
+            return DepthAdvice(2, f"rule at {where} assigns an arithmetic expression; "
+                                  f"fire bit * value needs the bit first (one more layer)")
+    if any(isinstance(v.type, IntT) for v in prog.states):
+        return DepthAdvice(2, "int state: keeping its value is (no rule fired) * value, one layer after the fire bits")
     seen = set()
     for r in prog.rules:
         mine = _int_vars(r.cond, prog)

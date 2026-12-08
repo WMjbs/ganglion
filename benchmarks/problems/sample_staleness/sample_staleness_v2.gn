@@ -1,0 +1,9 @@
+ganglion sample_staleness_v2
+
+input valid_sample : bool
+state age_sec : int[0..3] = 0
+output stale : bool
+
+rule valid_sample -> age_sec = 0
+rule age_sec >= 2 -> age_sec = age_sec + 1, stale = true
+else              -> age_sec = age_sec + 1

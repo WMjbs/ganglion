@@ -1,0 +1,12 @@
+// Reduced ranges for the TASK2 scaling comparison.
+ganglion live_balance_quota_v2_small
+
+input event : {top_up, debit}
+input amount : int[1..100]
+state balance : int[0..100] = 0
+output new_balance : int[0..100] = 0
+output accepted : bool
+
+rule event == top_up && balance + amount <= 100 -> accepted = true, balance = balance + amount, new_balance = balance + amount
+rule event == debit && amount <= balance            -> accepted = true, balance = balance - amount, new_balance = balance - amount
+else                                                -> accepted = false, new_balance = balance

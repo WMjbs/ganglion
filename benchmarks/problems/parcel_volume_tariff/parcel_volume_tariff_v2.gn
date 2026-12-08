@@ -1,0 +1,20 @@
+// NEEDS: variable multiplication for length_cm * width_cm * height_cm.
+// NEEDS: ceiling division for volume_kg = ceil(volume_cm3 / 5000)
+// and measured_kg = ceil(measured_g / 1000).
+// The raw inputs retain their original ranges. The fee rules consume externally
+// supplied rounded weights and do not check their consistency with the raw inputs.
+ganglion parcel_volume_tariff_v2
+
+input length_cm : int[1..200]
+input width_cm : int[1..200]
+input height_cm : int[1..200]
+input measured_g : int[1..30000]
+input remote : bool
+input volume_kg : int[1..1600]
+input measured_kg : int[1..30]
+output fee_won : int[0..1120600] = 0
+
+rule volume_kg >= measured_kg && remote -> fee_won = 700*volume_kg + 600
+rule volume_kg >= measured_kg           -> fee_won = 700*volume_kg
+rule remote                             -> fee_won = 700*measured_kg + 600
+else                                    -> fee_won = 700*measured_kg

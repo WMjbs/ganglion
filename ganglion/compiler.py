@@ -8,17 +8,21 @@ Every condition becomes a bit (0/1) built from these parts (x integer, b bits):
     b1 || ... || bk   = 1 - ReLU(1 - sum(b))
     fire_i            = ReLU(c_i - sum_{j<i} c_j)          (first matching rule wins)
     keep state v      = ReLU(s_v - sum(fires that set s))   (state unchanged)
+    [t >= c]          same step on an affine t = sum(a_i x_i)  (linear conditions)
+    bit * v           = bit*lo + ReLU(v - lo - (hi - lo)(1 - bit))   (v in [lo, hi])
+    clamp(v, L, H)    = L + ReLU(v - L) - ReLU(v - H)         (saturating arithmetic)
 
 Signals are affine expressions over neurons. A ReLU neuron sits one level above the
-highest neuron it reads; lower neurons are relayed up with ReLU(x) = x (x >= 0) so the
-result is a plain layer-by-layer MLP.
+highest neuron it reads; lower neurons are relayed up with ReLU(x) = x (x >= 0), or
+ReLU(x - lo) + lo for units that can be negative, so the result is a plain
+layer-by-layer MLP.  Every unit carries integer bounds [lo, hi].
 """
 from __future__ import annotations
 
 import numpy as np
 
-from .ast import And, BoolT, Cmp, EnumT, IntT, Not, Or, Program, Ref
-from .codec import input_labels, input_nonneg, output_labels
+from .ast import And, BoolT, Cmp, EnumT, IntT, LinCmp, LinExpr, Not, Or, Program, Ref, lin_range
+from .codec import input_bounds, input_labels, output_labels
 from .network import Layer, Network
 
 
@@ -74,41 +78,52 @@ def _sum(items) -> Aff:
 
 
 class Builder:
-    def __init__(self, labels: list, nonneg: list):
-        self.level, self.expr, self.nonneg, self.label = [], [], [], []
+    def __init__(self, labels: list, bounds: list):
+        self.level, self.expr, self.lo, self.hi, self.label = [], [], [], [], []
         self._cache = {}
-        for lab, nn in zip(labels, nonneg):
-            self._new(0, None, nn, lab)
+        for lab, (lo, hi) in zip(labels, bounds):
+            self._new(0, None, lo, hi, lab)
         self.n_inputs = len(labels)
 
-    def _new(self, level, expr, nonneg, label) -> int:
+    def _new(self, level, expr, lo, hi, label) -> int:
         self.level.append(level)
         self.expr.append(expr)
-        self.nonneg.append(nonneg)
+        self.lo.append(lo)
+        self.hi.append(hi)
         self.label.append(label)
         return len(self.level) - 1
 
     def unit(self, i: int) -> Aff:
         return Aff({i: 1})
 
+    def bounds(self, a) -> tuple:
+        a = _aff(a)
+        lo = hi = a.c
+        for n, w in a.t.items():
+            lo += min(w * self.lo[n], w * self.hi[n])
+            hi += max(w * self.lo[n], w * self.hi[n])
+        return lo, hi
+
     def _relu_node(self, level: int, expr: Aff, label: str) -> int:
         key = (level, tuple(sorted(expr.t.items())), expr.c)
         if key not in self._cache:
-            self._cache[key] = self._new(level, expr, True, label)
+            lo, hi = self.bounds(expr)
+            self._cache[key] = self._new(level, expr, max(0, lo), max(0, hi), label)
         return self._cache[key]
 
-    def _lift(self, n: int, level: int) -> int:
-        cur = n
+    def _lift(self, n: int, level: int) -> Aff:
+        """Unit n carried up to `level`: ReLU(x) = x for x >= 0, else ReLU(x - lo) + lo."""
+        cur, off = n, 0
         while self.level[cur] < level:
-            if not self.nonneg[cur]:
-                raise CompileError(f"cannot relay possibly-negative unit {self.label[n]!r}")
-            cur = self._relu_node(self.level[cur] + 1, Aff({cur: 1}), f"relay({self.label[n]})")
-        return cur
+            shift = min(0, self.lo[cur])
+            cur = self._relu_node(self.level[cur] + 1, Aff({cur: 1}, -shift), f"relay({self.label[n]})")
+            off += shift
+        return Aff({cur: 1}, off)
 
     def lift_aff(self, a: Aff, level: int) -> Aff:
         out = Aff(c=a.c)
         for n, w in a.t.items():
-            out = out + Aff({self._lift(n, level): w})
+            out = out + self._lift(n, level) * w
         return out
 
     def relu(self, a, label: str = "") -> Aff:
@@ -148,6 +163,49 @@ class Builder:
         if c > hi:
             return Aff(c=0)
         return self.relu(x - (c - 1), f"{label}>={c}:a") - self.relu(x - c, f"{label}>={c}:b")
+
+    def MULBIT(self, bit, v, label="mul") -> Aff:
+        """bit * v for a 0/1 bit and an integer affine v (one neuron)."""
+        bit, v = _aff(bit), _aff(v)
+        if bit.is_const(0):
+            return Aff(c=0)
+        if bit.is_const(1):
+            return v
+        lo, hi = self.bounds(v)
+        if lo == hi:
+            return bit * lo
+        return bit * lo + self.relu(v - lo - (1 - bit) * (hi - lo), label)
+
+    def MULCLAMP(self, bit, v, L: int, H: int, label="mul") -> Aff:
+        """bit * min(max(v, L), H) in at most two neurons:
+        bit*L + ReLU(v - L - M1(1 - bit)) - ReLU(v - H - M2(1 - bit)),  M1 = hi - L, M2 = hi - H."""
+        bit, v = _aff(bit), _aff(v)
+        lo, hi = self.bounds(v)
+        if hi <= L:
+            return bit * L
+        if lo >= H:
+            return bit * H
+        if lo >= L and hi <= H:
+            return self.MULBIT(bit, v, label)
+        if bit.is_const(1):
+            return self.CLAMP(v, L, H, label)
+        out = bit * L + self.relu(v - L - (1 - bit) * (hi - L), f"{label}>={L}")
+        if hi > H:
+            out = out - self.relu(v - H - (1 - bit) * (hi - H), f"{label}<={H}")
+        return out
+
+    def CLAMP(self, v, L: int, H: int, label="clamp") -> Aff:
+        """min(max(v, L), H)."""
+        v = _aff(v)
+        lo, hi = self.bounds(v)
+        if hi <= L:
+            return Aff(c=L)
+        if lo >= H:
+            return Aff(c=H)
+        out = v if lo >= L else L + self.relu(v - L, f"{label}>={L}")
+        if hi > H:
+            out = out - self.relu(v - H, f"{label}<={H}")
+        return out
 
     # -- assemble
     def finalize(self, outputs: list, in_labels: list, out_labels: list) -> Network:
@@ -190,12 +248,8 @@ class Builder:
 
 
 def compile_program(prog: Program) -> Network:
-    for v in prog.states:
-        if isinstance(v.type, IntT):
-            raise CompileError(f"state {v.name}: int states are not supported yet (use bool or an enum)")
-
     labels = input_labels(prog)
-    B = Builder(labels, input_nonneg(prog))
+    B = Builder(labels, input_bounds(prog))
     pos = {lab: i for i, lab in enumerate(labels)}
 
     def var_unit(name, value=None) -> Aff:
@@ -227,6 +281,15 @@ def compile_program(prog: Program) -> Network:
                     return 1 - ge(c + 1)
                 b = B.AND([ge(c), 1 - ge(c + 1)], f"{e.name}=={c}")
             return 1 - b if e.op == "!=" else b
+        if isinstance(e, LinCmp):
+            t = _sum(var_unit(n) * c for n, c in e.terms)
+            lo, hi = B.bounds(t)
+            label = " ".join(f"{c:+d}{n}" for n, c in e.terms)
+            ge = B.GE(t, e.const, lo, hi, label)
+            if e.op == ">=":
+                return ge
+            b = B.AND([ge, 1 - B.GE(t, e.const + 1, lo, hi, label)], f"{label}=={e.const}")
+            return 1 - b if e.op == "!=" else b
         if isinstance(e, Not):
             return 1 - bit(e.expr)
         if isinstance(e, And):
@@ -245,6 +308,18 @@ def compile_program(prog: Program) -> Network:
     def setters(name):
         return [(f, r.assigns[name]) for f, r in zip(fires, prog.rules) if name in r.assigns]
 
+    def int_unit(name, t, s, base: Aff) -> Aff:
+        """sum over setters of fire * value, plus `base` (what is left when no setter fires);
+        an assigned expression is clamped to t's range (saturating arithmetic)."""
+        out = base
+        for f, x in s:
+            if isinstance(x, LinExpr):
+                raw = _sum(var_unit(n) * c for n, c in x.terms) + x.const
+                out = out + B.MULCLAMP(f, raw, t.lo, t.hi, f"{name}:=")
+            else:
+                out = out + f * x
+        return out
+
     outs = []
     for v in prog.outputs:
         s = setters(v.name)
@@ -255,9 +330,13 @@ def compile_program(prog: Program) -> Network:
         elif isinstance(v.type, BoolT):
             outs.append(_sum(f for f, x in s if x) + (unset if v.default else 0))
         else:
-            outs.append(_sum(f * x for f, x in s) + unset * v.default)
+            outs.append(int_unit(v.name, v.type, s, unset * v.default))
     for v in prog.states:
         s = setters(v.name)
+        if isinstance(v.type, IntT):
+            keep = B.MULBIT(1 - _sum(f for f, _ in s), var_unit(v.name), f"keep {v.name}")
+            outs.append(int_unit(v.name, v.type, s, keep))
+            continue
         any_set = _sum(f for f, _ in s)
         vals = v.type.values if isinstance(v.type, EnumT) else [True]
         for val in vals:

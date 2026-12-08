@@ -122,13 +122,59 @@ class Or:
     items: tuple
 
 
-Expr = Union[Ref, Cmp, Not, And, Or]
+@dataclass(frozen=True)
+class LinCmp:
+    """sum(coef * var) op const over int variables, normalized: op is >=, == or !=,
+    at least two terms, sorted by name, coefficients with gcd 1 (single-variable
+    comparisons are always turned into Cmp)."""
+    terms: tuple  # ((name, coef), ...)
+    op: str
+    const: int
+
+
+@dataclass(frozen=True)
+class LinExpr:
+    """Assigned value sum(coef * var) + const; clamped to the target's range."""
+    terms: tuple  # ((name, coef), ...), sorted by name
+    const: int
+
+
+Expr = Union[Ref, Cmp, LinCmp, Not, And, Or]
+
+
+def lin_value(terms, const: int, env: dict) -> int:
+    return sum(c * env[n] for n, c in terms) + const
+
+
+def clamp(v: int, t) -> int:
+    return max(t.lo, min(t.hi, v))
+
+
+def lin_range(terms, const: int, types: dict) -> tuple:
+    """(min, max) of sum(coef * var) + const over the variables' ranges."""
+    lo = hi = const
+    for n, c in terms:
+        t = types[n]
+        lo += min(c * t.lo, c * t.hi)
+        hi += max(c * t.lo, c * t.hi)
+    return lo, hi
+
+
+def fmt_lin(terms, const: int = 0) -> str:
+    out = ""
+    for n, c in terms:
+        sign = "-" if c < 0 else "+"
+        mag = "" if abs(c) == 1 else f"{abs(c)}*"
+        out += (("-" if c < 0 else "") if not out else f" {sign} ") + mag + n
+    if const or not out:
+        out += (str(const) if not out else f" {'-' if const < 0 else '+'} {abs(const)}")
+    return out
 
 
 @dataclass
 class Rule:
     cond: Optional[Expr]  # None means `else`
-    assigns: dict  # name -> Value
+    assigns: dict  # name -> Value or LinExpr (int targets only)
     line: int
 
 

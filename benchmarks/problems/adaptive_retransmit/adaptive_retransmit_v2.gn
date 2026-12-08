@@ -1,0 +1,15 @@
+ganglion adaptive_retransmit_v2
+
+input start_request : bool
+input ack : bool
+input rtt_ms : int[25..15000]
+input delta_ms : int[0..30000]
+state active : bool = false
+state elapsed_ms : int[0..29999] = 0
+state delay_ms : int[50..30000] = 50
+output retry : bool
+
+rule ack                                          -> active = false, elapsed_ms = 0
+rule !active && start_request                     -> active = true, elapsed_ms = 0, delay_ms = 2*rtt_ms
+rule active && elapsed_ms + delta_ms >= delay_ms  -> retry = true, elapsed_ms = 0, delay_ms = 2*delay_ms
+rule active                                       -> elapsed_ms = elapsed_ms + delta_ms
