@@ -80,6 +80,7 @@ state  count    : int[0..20] = 0
 rule car_in && !car_out && count < capacity -> count = count + 1, gate = open, free = capacity - count - 1
 ```
 [examples/parking.gn](examples/parking.gn) 참고. 대입한 식이 선언 범위를 벗어나면 범위 끝으로 잘린다(포화).
+변수끼리 곱(`w*h`, `3*k*h`)도 쓸 수 있다(작은 쪽 범위만큼 뉴런을 쓴다; 최적화 컴파일러는 아직 미지원).
 자세한 규칙은 [docs/design.md §2.5](docs/design.md). 최적화 컴파일러도 산술을 다룬다(§3.6의 12, 주차장 33 → 12 뉴런).
 
 ## AI가 크기와 가중치를 직접 정한 결과 (백엔드 B)

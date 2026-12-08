@@ -707,8 +707,9 @@ def products(prog: Program, alg: Algebra, joint: bool = True):
         for x in sorted(regions, key=repr):
             R = alg.simplify(regions[x], shift=True, diff=True)
             C = alg.simplify(alg.one_minus(R), shift=True, diff=True)
-            cands = [R, _expand_enums(alg, R)]
-            cands += [alg.add(alg.const(1), alg.scale(q, -1)) for q in (C, _expand_enums(alg, C))]
+            cands = [R, _expand_enums(alg, R), _collapse_enums(alg, R)]
+            cands += [alg.add(alg.const(1), alg.scale(q, -1))
+                      for q in (C, _expand_enums(alg, C), _collapse_enums(alg, C))]
             uniq = []
             for q in cands:
                 if q not in uniq:
@@ -769,7 +770,11 @@ def _merge_cubes(alg: Algebra, unit: int, per_cube):
         parts = []
         terms = tuple(sorted((n, a) for n, a in lin_terms.items() if a))
         if terms:
-            parts.append((1, LinExpr(terms, lin_const), wide))
+            y = LinExpr(terms, lin_const)
+            if _xrange(y, cube, box)[1] <= 0:  # never positive here: cube*y = -cube*(-y), nothing left for B
+                parts.append((-1, LinExpr(tuple((n, -a) for n, a in terms), -lin_const), wide))
+            else:
+                parts.append((1, y, wide))
         else:
             held -= lin_const
         parts += clamped
@@ -803,6 +808,34 @@ def _expand_enums(alg: Algebra, p):
             if c is not None:
                 out[c] = out.get(c, 0) + v
     return alg.simplify({k: v for k, v in out.items() if v}, shift=True, diff=True)
+
+
+def _collapse_enums(alg: Algebra, p):
+    """The reverse of _expand_enums: X*[m==a] + X*[m==b] (same coefficient) -> X*[m!=c & ...] when that
+    needs fewer cubes, e.g. [backwash] + [refill] -> [event != filter]."""
+    p = _expand_enums(alg, p)
+    changed = True
+    while changed:
+        changed = False
+        groups = defaultdict(list)
+        for cube, v in _items(p):
+            for L in cube:
+                if L[0] == "eq":
+                    groups[(cube - {L}, L[1], v)].append(L[2])
+        for (rest, m, v), vals in sorted(groups.items(), key=lambda kv: (_ckey(kv[0][0]), kv[0][1], kv[0][2])):
+            allv = alg.types[m].values
+            if len(vals) < 2 or len(allv) - len(vals) >= len(vals):
+                continue
+            new = alg.norm(set(rest) | {("ne", m, a) for a in allv if a not in vals})
+            q = dict(p)
+            for a in vals:
+                del q[alg.norm(set(rest) | {("eq", m, a)})]
+            if new is not None:
+                q[new] = q.get(new, 0) + v
+            p = {k: w for k, w in q.items() if w}
+            changed = True
+            break
+    return p
 
 
 def _box(cube, types: dict) -> dict:
@@ -1308,6 +1341,22 @@ def uses_arithmetic(prog: Program) -> bool:
             or any(isinstance(x, LinExpr) for r in prog.rules for x in r.assigns.values()))
 
 
+def _uses_products(prog: Program) -> bool:
+    from .ast import has_products
+
+    def walk(e):
+        if isinstance(e, LinCmp):
+            return has_products(e.terms)
+        if isinstance(e, Not):
+            return walk(e.expr)
+        if isinstance(e, (And, Or)):
+            return any(walk(x) for x in e.items)
+        return False
+
+    return (any(r.cond is not None and walk(r.cond) for r in prog.rules)
+            or any(isinstance(x, LinExpr) and has_products(x.terms) for r in prog.rules for x in r.assigns.values()))
+
+
 def _require_supported(prog: Program) -> None:
     if uses_arithmetic(prog):
         raise CompileError("optimizer: arithmetic (linear conditions, expression assignments, int states) "
@@ -1320,6 +1369,8 @@ def compile_optimized(prog: Program, keep: int = 6, global_time: float = 0.0,
     (< order_budget seconds) a few more fixed orders are tried and the smallest network wins."""
     import time
     global _SALT
+    if _uses_products(prog):
+        raise CompileError("optimizer: products of variables (x*y) are handled by the plain compiler")
     best = None
     for salt in range(orders):
         _SALT = salt

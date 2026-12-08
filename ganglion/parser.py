@@ -13,10 +13,10 @@ Grammar (newlines are not significant):
     and      := unary ("&&" unary)*
     unary    := "!" unary | "(" expr ")" | lin CMP rhs | IDENT
     lin      := ("-" | "+")? term (("+" | "-") term)*
-    term     := INT | INT "*" IDENT | IDENT "*" INT | IDENT
+    term     := factor ("*" factor)*      factor := INT | IDENT   (at most two names: x*y)
     value    := "true" | "false" | "-"? INT | IDENT
 
-Arithmetic is linear and over int variables only.  A comparison between linear
+Arithmetic is over int variables; a term may multiply two variables (x*y, 3*x*y).  A comparison between linear
 expressions is normalized to sum(coef * var) >= / == / != const; assigning an
 expression to an int target clamps the result to the target's declared range.
 """
@@ -28,7 +28,7 @@ from dataclasses import dataclass
 
 from .ast import (
     And, BoolT, Cmp, EnumT, GangError, IntT, LinCmp, LinExpr, Not, Or, Program, Ref, Rule, Var,
-    first_value, fmt_value, value_ok,
+    first_value, fmt_value, term_sort_key, value_ok,
 )
 
 _TOKEN_RE = re.compile(
@@ -249,21 +249,24 @@ class _Parser:
             sign = -1 if self.next().text == "-" else 1
 
     def term(self):
-        t = self.next()
-        if t.kind == "num":
-            if self.at("*"):
-                self.next()
-                return int(t.text), self.ident().text
-            return int(t.text), None
-        if t.kind == "ident":
-            if self.at("*"):
-                self.next()
-                k = self.next()
-                if k.kind != "num":
-                    raise GangError(f"expected a number after '*', got {k.text!r} (only linear arithmetic)", k.line)
-                return int(k.text), t.text
-            return 1, t.text
-        raise GangError(f"expected a number or a name, got {t.text or 'end of file'!r}", t.line)
+        """(coef, key): key None (constant), a name, or a sorted pair of names (product)."""
+        coef, names = 1, []
+        while True:
+            t = self.next()
+            if t.kind == "num":
+                coef *= int(t.text)
+            elif t.kind == "ident":
+                names.append(t.text)
+                if len(names) > 2:
+                    raise GangError("at most two variables can be multiplied in one term", t.line)
+            else:
+                raise GangError(f"expected a number or a name, got {t.text or 'end of file'!r}", t.line)
+            if not self.at("*"):
+                break
+            self.next()
+        if not names:
+            return coef, None
+        return coef, names[0] if len(names) == 1 else tuple(sorted(names))
 
 
 @dataclass(frozen=True)
@@ -274,7 +277,7 @@ class _Lin:
 
     def bare(self):
         """The name if this is just a name, else None."""
-        if self.const == 0 and len(self.terms) == 1 and self.terms[0][1] == 1:
+        if self.const == 0 and len(self.terms) == 1 and self.terms[0][1] == 1 and isinstance(self.terms[0][0], str):
             return self.terms[0][0]
         return None
 
@@ -298,15 +301,16 @@ class _Located:
 def _int_terms(terms, prog: Program, line: int, what: str) -> dict:
     """Combine repeated names; every name must be a readable int variable."""
     out = {}
-    for name, c in terms:
-        var = prog.var(name)
-        if var is None:
-            raise GangError(f"unknown name {name}", line)
-        if var.kind == "output":
-            raise GangError(f"{what} cannot read output {name}", line)
-        if not isinstance(var.type, IntT):
-            raise GangError(f"{name} is {var.type}; arithmetic works on int variables only", line)
-        out[name] = out.get(name, 0) + c
+    for key, c in terms:
+        for name in ([key] if isinstance(key, str) else key):
+            var = prog.var(name)
+            if var is None:
+                raise GangError(f"unknown name {name}", line)
+            if var.kind == "output":
+                raise GangError(f"{what} cannot read output {name}", line)
+            if not isinstance(var.type, IntT):
+                raise GangError(f"{name} is {var.type}; arithmetic works on int variables only", line)
+        out[key] = out.get(key, 0) + c
     return {n: c for n, c in out.items() if c}
 
 
@@ -334,15 +338,16 @@ def _linear_cond(lhs, op: str, rhs, prog: Program, line: int):
         if k % g:
             raise GangError("comparison can never be equal (coefficients and constant share no solution)", line)
         k //= g
-        if min(terms) and terms[min(terms)] < 0:
+        first = min(terms.items(), key=term_sort_key)[0]
+        if terms[first] < 0:
             terms, k = {n: -c for n, c in terms.items()}, -k
     terms = {n: c // g for n, c in terms.items()}
-    if len(terms) == 1:
+    if len(terms) == 1 and isinstance(next(iter(terms)), str):
         (name, c), = terms.items()
         if op == ">=" and c < 0:
             return Cmp(name, "<=", -k)
         return Cmp(name, op, k * c)  # c is +1 here (== / != were sign-normalized)
-    return LinCmp(tuple(sorted(terms.items())), op, k)
+    return LinCmp(tuple(sorted(terms.items(), key=term_sort_key)), op, k)
 
 
 def _resolve_cmp(raw: _RawCmp, prog: Program, line: int):
@@ -375,7 +380,7 @@ def _resolve_value(raw, var, prog: Program, line: int):
     terms = _int_terms(raw.terms, prog, line, "assignments")
     if not terms:
         return raw.const
-    return LinExpr(tuple(sorted(terms.items())), raw.const)
+    return LinExpr(tuple(sorted(terms.items(), key=term_sort_key)), raw.const)
 
 
 def _check_expr(e, prog: Program):

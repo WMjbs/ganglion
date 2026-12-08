@@ -30,6 +30,9 @@ class CompileError(Exception):
     pass
 
 
+MAX_PRODUCT_RANGE = 1000  # x*y is unrolled over the smaller range
+
+
 class Aff:
     """Affine expression: sum(coef * node) + const."""
 
@@ -252,8 +255,33 @@ def compile_program(prog: Program) -> Network:
     B = Builder(labels, input_bounds(prog))
     pos = {lab: i for i, lab in enumerate(labels)}
 
+    types = {v.name: v.type for v in prog.inputs + prog.states}
+    prods = {}
+
     def var_unit(name, value=None) -> Aff:
+        if isinstance(name, tuple):
+            return product(*name)
         return B.unit(pos[name if value is None else f"{name}={value}"])
+
+    def product(a, b) -> Aff:
+        """x*y with y the variable of smaller range:  x*y = lo_y*x + sum_k [y >= k]*x  (k = lo_y+1..hi_y),
+        [y >= k]*x' = ReLU(x' - M*ReLU(k - y))  with x' = x - lo_x >= 0, M = hi_x - lo_x."""
+        if (a, b) in prods:
+            return prods[(a, b)]
+        ta, tb = types[a], types[b]
+        x, y = (a, b) if tb.hi - tb.lo <= ta.hi - ta.lo else (b, a)
+        tx, ty = types[x], types[y]
+        if ty.hi - ty.lo > MAX_PRODUCT_RANGE:
+            raise CompileError(f"{a}*{b}: both ranges are wider than {MAX_PRODUCT_RANGE} values")
+        X, Y = B.unit(pos[x]), B.unit(pos[y])
+        xs, M = X - tx.lo, tx.hi - tx.lo   # x' = x - lo_x in [0, M]
+        # x * [y >= k] = lo_x * [y >= k] + x' * [y >= k];  sum_k lo_x * [y >= k] = lo_x * (y - lo_y)
+        out = X * ty.lo + (Y - ty.lo) * tx.lo
+        for k in range(ty.lo + 1, ty.hi + 1):
+            gate = B.relu(Y * -1 + k, f"{y}<{k}")          # 0 when y >= k, >= 1 otherwise
+            out = out + B.relu(xs - gate * M, f"{x}*[{y}>={k}]")
+        prods[(a, b)] = out
+        return out
 
     def bit(e) -> Aff:
         if isinstance(e, Ref):
@@ -284,7 +312,7 @@ def compile_program(prog: Program) -> Network:
         if isinstance(e, LinCmp):
             t = _sum(var_unit(n) * c for n, c in e.terms)
             lo, hi = B.bounds(t)
-            label = " ".join(f"{c:+d}{n}" for n, c in e.terms)
+            label = " ".join(f"{c:+d}{n if isinstance(n, str) else '*'.join(n)}" for n, c in e.terms)
             ge = B.GE(t, e.const, lo, hi, label)
             if e.op == ">=":
                 return ge

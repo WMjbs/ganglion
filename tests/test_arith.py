@@ -49,7 +49,7 @@ class TestParse(unittest.TestCase):
     def test_errors(self):
         bad = [
             ("rule g + a >= 1 -> o = 1", "int variables only"),
-            ("rule a >= 1 -> o = a * b", "expected a number after '*'"),
+            ("rule a >= 1 -> o = a / 2", "unexpected character"),
             ("rule a - a >= 0 -> o = 1", "always true or always false"),
             ("rule 2*a == 3 -> o = 1", "never be equal"),
             ("rule a > b -> o = g", "int variables only"),
@@ -70,6 +70,45 @@ class TestParse(unittest.TestCase):
         self.assertEqual(fmt_lin((("a", 2), ("b", -1)), 3), "2*a - b + 3")
         self.assertEqual(fmt_lin((("a", -1),)), "-a")
         self.assertEqual(fmt_lin((), -4), "-4")
+
+
+class TestProducts(unittest.TestCase):
+    SRC = """
+        ganglion area
+        input w : int[-3..6]
+        input h : int[0..5]
+        input k : int[-2..2]
+        state acc : int[-10..40] = 0
+        output a : int[-20..30]
+        output big : bool
+        rule w*h >= 2*k + 6 -> a = w*h - k, big = true, acc = acc + 2*w*k
+        rule h*h > w -> a = 3*k*h, acc = acc - w
+        else -> a = -w*w + 4, acc = 0
+    """
+
+    def test_parse_and_step(self):
+        p = parse(self.SRC)
+        self.assertEqual(p.rules[0].cond, LinCmp(((("k", -2)), (("h", "w"), 1)), ">=", 6))
+        self.assertEqual(p.rules[2].assigns["a"], LinExpr(((("w", "w"), -1),), 4))
+        out, st = step(p, {"w": 6, "h": 5, "k": 2}, {"acc": 39})
+        self.assertEqual((out["a"], out["big"], st["acc"]), (28, True, 40))  # 30-2; 39+24 saturates at 40
+        out, st = step(p, {"w": -3, "h": 0, "k": 1}, {"acc": 5})
+        self.assertEqual((out["a"], st["acc"]), (0, 8))                       # 0*0 > -3: a = 3*1*0
+
+    def test_exact(self):
+        p = parse(self.SRC)
+        for net in (compile_program(p), compile_best(p)):
+            rep = verify(p, net)
+            self.assertTrue(rep.ok and rep.exhaustive, rep.summary())
+        self.assertEqual(symbolic_verify(p, compile_program(p)).status, "proved")
+
+    def test_errors(self):
+        for tail, msg in [("rule a*b*n >= 1 -> o = 1", "at most two variables"),
+                          ("rule a*g >= 1 -> o = 1", "int variables only")]:
+            with self.subTest(tail=tail):
+                with self.assertRaises(GangError) as cm:
+                    parse(HEAD + tail)
+                self.assertIn(msg, str(cm.exception))
 
 
 class TestSemantics(unittest.TestCase):

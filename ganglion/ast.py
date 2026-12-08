@@ -127,7 +127,7 @@ class LinCmp:
     """sum(coef * var) op const over int variables, normalized: op is >=, == or !=,
     at least two terms, sorted by name, coefficients with gcd 1 (single-variable
     comparisons are always turned into Cmp)."""
-    terms: tuple  # ((name, coef), ...)
+    terms: tuple  # ((key, coef), ...); key = name, or (x, y) for the product x*y
     op: str
     const: int
 
@@ -142,8 +142,41 @@ class LinExpr:
 Expr = Union[Ref, Cmp, LinCmp, Not, And, Or]
 
 
+# A term key is a variable name, or a sorted pair (x, y) for the product x*y.
+
+def term_value(key, env: dict) -> int:
+    return env[key] if isinstance(key, str) else env[key[0]] * env[key[1]]
+
+
+def term_range(key, types: dict) -> tuple:
+    if isinstance(key, str):
+        return types[key].lo, types[key].hi
+    a, b = types[key[0]], types[key[1]]
+    corners = [a.lo * b.lo, a.lo * b.hi, a.hi * b.lo, a.hi * b.hi]
+    if key[0] == key[1]:  # x*x >= 0, smallest at the value nearest 0
+        z = 0 if a.lo <= 0 <= a.hi else min(abs(a.lo), abs(a.hi))
+        return z * z, max(corners)
+    return min(corners), max(corners)
+
+
+def term_names(terms) -> set:
+    out = set()
+    for k, _ in terms:
+        out |= {k} if isinstance(k, str) else set(k)
+    return out
+
+
+def has_products(terms) -> bool:
+    return any(not isinstance(k, str) for k, _ in terms)
+
+
+def term_sort_key(kv):
+    k = kv[0]
+    return (0, k, "") if isinstance(k, str) else (1, k[0], k[1])
+
+
 def lin_value(terms, const: int, env: dict) -> int:
-    return sum(c * env[n] for n, c in terms) + const
+    return sum(c * term_value(n, env) for n, c in terms) + const
 
 
 def clamp(v: int, t) -> int:
@@ -154,15 +187,16 @@ def lin_range(terms, const: int, types: dict) -> tuple:
     """(min, max) of sum(coef * var) + const over the variables' ranges."""
     lo = hi = const
     for n, c in terms:
-        t = types[n]
-        lo += min(c * t.lo, c * t.hi)
-        hi += max(c * t.lo, c * t.hi)
+        tlo, thi = term_range(n, types)
+        lo += min(c * tlo, c * thi)
+        hi += max(c * tlo, c * thi)
     return lo, hi
 
 
 def fmt_lin(terms, const: int = 0) -> str:
     out = ""
     for n, c in terms:
+        n = n if isinstance(n, str) else f"{n[0]}*{n[1]}"
         sign = "-" if c < 0 else "+"
         mag = "" if abs(c) == 1 else f"{abs(c)}*"
         out += (("-" if c < 0 else "") if not out else f" {sign} ") + mag + n

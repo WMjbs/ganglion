@@ -23,7 +23,7 @@ from typing import Optional
 
 import numpy as np
 
-from .ast import And, BoolT, Cmp, EnumT, IntT, LinCmp, LinExpr, Not, Or, Program, Ref, domain_size, lin_range
+from .ast import And, BoolT, Cmp, EnumT, IntT, LinCmp, LinExpr, Not, Or, Program, Ref, domain_size, lin_range, term_range
 from .codec import DecodeError, decode, encode, encode_value, input_labels, output_labels
 from .interp import step
 from .network import Network
@@ -86,6 +86,20 @@ def symbolic_verify(prog: Program, net: Network, time_limit: float = 300.0, work
             var[v.name] = hot
             units += [(hot[val], 0, 1) for val in t.values]
 
+    # ------------------------------------------------------------ products x*y
+    prods = {}
+    types_ = {v.name: v.type for v in prog.inputs + prog.states}
+
+    def term(key):
+        if isinstance(key, str):
+            return var[key]
+        if key not in prods:
+            lo, hi = term_range(key, types_)
+            p = m.NewIntVar(lo, hi, "")
+            m.AddMultiplicationEquality(p, [var[key[0]], var[key[1]]])
+            prods[key] = p
+        return prods[key]
+
     # ------------------------------------------------------------ rule conditions
     def lit(e):
         """A literal that is true exactly when condition e holds."""
@@ -104,7 +118,7 @@ def symbolic_verify(prog: Program, net: Network, time_limit: float = 300.0, work
                 m.AddBoolAnd([i.Not() for i in items]).OnlyEnforceIf(t.Not())
             return t
         if isinstance(e, LinCmp):
-            h = sum(c * var[n] for n, c in e.terms)
+            h = sum(c * term(n) for n, c in e.terms)
             t = m.NewBoolVar("")
             if e.op == ">=":
                 m.Add(h >= e.const).OnlyEnforceIf(t)
@@ -169,7 +183,7 @@ def symbolic_verify(prog: Program, net: Network, time_limit: float = 300.0, work
         """min(max(sum(coef * var) + const, lo), hi) as a CP-SAT variable."""
         rlo, rhi = lin_range(x.terms, x.const, types)
         raw = m.NewIntVar(rlo, rhi, "")
-        m.Add(raw == sum(c * var[n] for n, c in x.terms) + x.const)
+        m.Add(raw == sum(c * term(n) for n, c in x.terms) + x.const)
         up = m.NewIntVar(max(rlo, t.lo), max(rhi, t.lo), "")
         m.AddMaxEquality(up, [raw, t.lo])
         out = m.NewIntVar(t.lo, t.hi, "")
