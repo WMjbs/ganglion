@@ -159,7 +159,7 @@ class TestDivision(unittest.TestCase):
         """)
         steps = C._compile(p, None, [])
         used = []
-        binary = C._compile(p, C.BINARY_DIVISION_FROM, used)
+        binary = C._compile(p, C.BINARY_FROM, used)
         self.assertTrue(used)
         self.assertLess(binary.neuron_count(), steps.neuron_count())
         self.assertLess(max(int(abs(L.b).max()) for L in binary.layers), 10 ** 6)
@@ -324,6 +324,70 @@ class TestCompile(unittest.TestCase):
         out, _ = step(p, {"cap_a": 100, "load_a": 30, "cap_b": 50, "load_b": 0, "ship": 60}, {})
         self.assertEqual(out, {"route": "a", "left": 10})
 
+
+
+class TestClaims(unittest.TestCase):
+    """Lemmas the compiler attaches to a network: proved by the verifier before use, never trusted."""
+    SRC = """
+        ganglion c
+        input l : int[0..3000]
+        input b : int[0..1000]
+        input need : int[0..1300]
+        output short : int[0..1300] = 0
+        rule need > (l*b + 500) / 1000 -> short = need - (l*b + 500) / 1000
+    """
+
+    def test_claims_are_made_and_proved(self):
+        p = parse(self.SRC)
+        net = compile_program(p)
+        kinds = {c["kind"] for c in net.valid_claims()}
+        self.assertEqual(kinds, {"range", "bit", "term"})
+        rep = symbolic_verify(p, net)
+        self.assertEqual(rep.status, "proved")
+        self.assertIn("0 dropped", rep.detail)
+
+    def test_wrong_claims_are_dropped(self):
+        import copy
+        p = parse(self.SRC)
+        net = compile_program(p)
+        bad = copy.deepcopy(net.valid_claims())
+        for c in bad:
+            if c["kind"] == "term":
+                c["const"] += 1          # off by one: false
+            elif c["kind"] == "range":
+                c["hi"] = c["lo"]        # far too tight: false
+            elif c["kind"] == "bit":
+                c["k"] += 1              # the wrong bit: false (or out of range)
+        net.set_claims(bad + [{"kind": "nonsense"}, {"kind": "term", "layer": 0, "coef": [[999, 1]]}])
+        rep = symbolic_verify(p, net)
+        self.assertEqual(rep.status, "proved")
+        self.assertNotIn(" 0 dropped", rep.detail)
+
+    def test_claims_do_not_hide_a_wrong_network(self):
+        p = parse(self.SRC)
+        net = compile_program(p)
+        net.layers[-1].b[0] += 1      # every output off by one; the claims (on hidden units) still hold
+        net.claims_digest = net.digest()
+        rep = symbolic_verify(p, net)
+        self.assertEqual(rep.status, "counterexample")
+
+    def test_claims_survive_json_but_not_edits(self):
+        from ganglion.network import Network
+        p = parse(self.SRC)
+        net = compile_program(p)
+        back = Network.from_dict(net.to_dict())
+        self.assertEqual(back.valid_claims(), net.valid_claims())
+        back.layers[0].b[0] += 1
+        self.assertEqual(back.valid_claims(), [])
+        self.assertNotIn("claims", back.to_dict())
+
+    def test_wide_product_into_rounding_division(self):
+        # 18e12 inputs; product range 3e8, quotient 120001 values: hopeless as one question, ~10 s with claims
+        p = parse_file(os.path.join(EXAMPLES, "..", "benchmarks", "problems", "margin_collateral",
+                                    "margin_collateral_v3.gn"))
+        net = compile_program(p)
+        rep = symbolic_verify(p, net, time_limit=600)
+        self.assertEqual(rep.status, "proved", rep.summary())
 
 if __name__ == "__main__":
     unittest.main()

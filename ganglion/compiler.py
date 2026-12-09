@@ -21,7 +21,8 @@ from __future__ import annotations
 
 import numpy as np
 
-from .ast import And, BoolT, Cmp, EnumT, IntT, LinCmp, LinExpr, Not, Or, Program, Ref, fmt_lin, is_div, lin_range
+from .ast import (And, BoolT, Cmp, EnumT, IntT, LinCmp, LinExpr, Not, Or, Program, Ref, fmt_lin, is_div, key_to_json,
+                  lin_range)
 from .codec import input_bounds, input_labels, output_labels
 from .network import Layer, Network
 
@@ -30,8 +31,8 @@ class CompileError(Exception):
     pass
 
 
-MAX_PRODUCT_RANGE = 1000  # x*y is unrolled over the smaller range
-BINARY_DIVISION_FROM = 12  # a quotient with this many steps or more is built bit by bit (long division)
+MAX_PRODUCT_RANGE = 1000  # step-by-step x*y and division are capped here (the bit-by-bit builds are not)
+BINARY_FROM = 12  # a quotient with this many steps, or a product factor with this many values, is also built bit by bit
 
 
 class Aff:
@@ -85,6 +86,8 @@ class Builder:
     def __init__(self, labels: list, bounds: list):
         self.level, self.expr, self.lo, self.hi, self.label = [], [], [], [], []
         self._cache = {}
+        self.tight = set()      # nodes whose range was given (`known`): claimed for the verifier
+        self.term_claims = []   # (Aff, claim fields): this signal equals a term of the rules, or one of its bits
         for lab, (lo, hi) in zip(labels, bounds):
             self._new(0, None, lo, hi, lab)
         self.n_inputs = len(labels)
@@ -140,7 +143,19 @@ class Builder:
         if known is not None:
             self.lo[n] = max(self.lo[n], known[0], 0)
             self.hi[n] = max(min(self.hi[n], known[1]), self.lo[n])
+            self.tight.add(n)
         return Aff({n: 1})
+
+    def claim(self, a, key) -> None:
+        """State that signal a equals the rules' term `key` (proved by the verifier before it is used)."""
+        self.term_claims.append((_aff(a), {"kind": "term", "term": key_to_json(key)}))
+
+    def claim_bit(self, a, key, lo: int, k: int, times: str = None) -> None:
+        """State that signal a is bit k of (term `key` - lo), or that bit times variable `times`."""
+        fields = {"kind": "bit", "term": key_to_json(key), "lo": lo, "k": k}
+        if times is not None:
+            fields["times"] = times
+        self.term_claims.append((_aff(a), fields))
 
     # -- bit operations (arguments must be 0/1-valued)
     def AND(self, bits, label="and") -> Aff:
@@ -264,14 +279,33 @@ class Builder:
                 W[i, index[K][m]] += w
             b[i] = a.c
         layers.append(Layer(W, b, relu=False))
-        return Network(in_labels, out_labels, layers)
+        net = Network(in_labels, out_labels, layers)
+        net.set_claims(self._claims(used, index))
+        return net
+
+    def _claims(self, used, index) -> list:
+        out = []
+        for n in sorted(self.tight & used):
+            L = self.level[n]
+            out.append({"kind": "range", "layer": L - 1, "unit": index[L][n], "lo": self.lo[n], "hi": self.hi[n]})
+        for a, fields in self.term_claims:
+            levels = {self.level[n] for n in a.t}
+            if len(levels) != 1 or not set(a.t) <= used:
+                continue
+            L = levels.pop()
+            if L == 0:
+                continue
+            out.append({**fields, "layer": L - 1, "coef": [[index[L][n], w] for n, w in sorted(a.t.items())],
+                        "const": a.c})
+        return out
 
 
 def compile_program(prog: Program) -> Network:
-    """Long division is fewer neurons per quotient but adds layers, and every other signal must be relayed
-    through them; so when it is used, the all-steps build is made too and the smaller network wins."""
+    """Bit-by-bit products and long division need fewer neurons per value but add layers, and every other
+    signal must be relayed through them; so when they are used, the step-by-step build is made too and the
+    smaller network wins.  Past MAX_PRODUCT_RANGE only the bit-by-bit build exists."""
     used = []
-    net = _compile(prog, BINARY_DIVISION_FROM, used)
+    net = _compile(prog, BINARY_FROM, used)
     if used:
         try:
             alt = _compile(prog, None, [])
@@ -305,16 +339,32 @@ def _compile(prog: Program, binary_from, used: list) -> Network:
         ta, tb = types[a], types[b]
         x, y = (a, b) if tb.hi - tb.lo <= ta.hi - ta.lo else (b, a)
         tx, ty = types[x], types[y]
-        if ty.hi - ty.lo > MAX_PRODUCT_RANGE:
-            raise CompileError(f"{a}*{b}: both ranges are wider than {MAX_PRODUCT_RANGE} values")
         X, Y = B.unit(pos[x]), B.unit(pos[y])
         xs, M = X - tx.lo, tx.hi - tx.lo   # x' = x - lo_x in [0, M]
+        corners = [p * q for p in (tx.lo, tx.hi) for q in (ty.lo, ty.hi)]
+        if binary_from is not None and ty.hi - ty.lo >= binary_from:
+            # x*y = lo_y*x + sum_k 2^k [bit k of y - lo_y] * x
+            used.append((a, b))
+            out = X * ty.lo
+            for c, bit in peel(Y - ty.lo, ty.hi - ty.lo, [1 << k for k in range((ty.hi - ty.lo).bit_length())],
+                               f"{y}"):
+                B.claim_bit(bit, y, ty.lo, c.bit_length() - 1)
+                part = B.MULBIT(bit, X, f"{x}*{y}:bit{c}")
+                B.claim_bit(part, y, ty.lo, c.bit_length() - 1, times=x)
+                out = out + part * c
+            out = B.squash(out, f"{a}*{b}", known=(min(corners), max(corners)))
+            B.claim(out, (a, b))
+            prods[(a, b)] = out
+            return out
+        if ty.hi - ty.lo > MAX_PRODUCT_RANGE:
+            raise CompileError(f"{a}*{b}: both ranges are wider than {MAX_PRODUCT_RANGE} values")
         # x * [y >= k] = lo_x * [y >= k] + x' * [y >= k];  sum_k lo_x * [y >= k] = lo_x * (y - lo_y)
         out = X * ty.lo + (Y - ty.lo) * tx.lo
         for k in range(ty.lo + 1, ty.hi + 1):
             gate = B.relu(Y * -1 + k, f"{y}<{k}")          # 0 when y >= k, >= 1 otherwise
             out = out + B.relu(xs - gate * M, f"{x}*[{y}>={k}]")
         out = B.squash(out, f"{a}*{b}")
+        B.claim(out, (a, b))
         prods[(a, b)] = out
         return out
 
@@ -328,7 +378,8 @@ def _compile(prog: Program, binary_from, used: list) -> Network:
         steps = range((lo // d + 1) * d, hi + 1, d)
         if binary_from is not None and len(steps) >= binary_from:
             used.append(key)
-            out = B.squash(binary_division(t, lo, hi, d), f"/{d}", known=(lo // d, hi // d))
+            out = B.squash(binary_division(t, lo, hi, d, key), f"/{d}", known=(lo // d, hi // d))
+            B.claim(out, key)
             prods[key] = out
             return out
         if len(steps) > MAX_PRODUCT_RANGE:
@@ -337,26 +388,37 @@ def _compile(prog: Program, binary_from, used: list) -> Network:
         for c in steps:
             out = out + B.GE(t, c, lo, hi, f"/{d}")
         out = B.squash(out, f"/{d}")
+        B.claim(out, key)
         prods[key] = out
         return out
 
-    def binary_division(t, lo, hi, d) -> Aff:
+    def binary_division(t, lo, hi, d, key) -> Aff:
         """Long division: r = t - q0*d in [0, R];  for k high..0:  b_k = [r >= 2^k d],  r -= 2^k d b_k.
         floor(t/d) = q0 + sum 2^k b_k.  About 3 neurons per quotient bit instead of 2 per step."""
         q0 = lo // d
-        R = hi - q0 * d  # r stays in [0, R]; interval arithmetic on r - c*bit would lose this
-        r = B.squash(t - q0 * d, f"/{d}:r", min_terms=2, known=(0, R))
-        qmax = R // d
+        R = hi - q0 * d
         out = Aff(c=q0)
-        for k in range(qmax.bit_length() - 1, -1, -1):
-            c = (1 << k) * d
-            # [r >= c] as ReLU(1 - ReLU(c - r)): interval arithmetic sees exactly [0, 1], so the
-            # remainder's range stays [0, R] for any checker (GE's two-step difference looks like [-R, R])
-            bit = B.relu(1 - B.relu(c - r, f"/{d}:bit{k}:gap"), f"/{d}:bit{k}") if c <= R else Aff(c=0)
-            out = out + bit * (1 << k)
+        for c, bit in peel(t - q0 * d, R, [(1 << k) * d for k in range((R // d).bit_length())], f"/{d}"):
+            B.claim_bit(bit, key, q0, (c // d).bit_length() - 1)
+            out = out + bit * (c // d)
+        return out
+
+    def peel(r, R, weights, label) -> list:
+        """Greedy bits of r in [0, R] against weights (each at least twice the one below, largest first):
+        b = [r >= c],  r -= c*b.  Bits are ReLU(1 - ReLU(c - r)), which interval arithmetic sees as exactly
+        [0, 1], so the remainder stays in [0, R] for any checker (GE's two-step difference looks like [-R, R]
+        and blew the bounds up by a factor c per bit).  The remainder's true range is also told to the builder."""
+        r = B.squash(r, f"{label}:r", min_terms=2, known=(0, R))
+        out = []
+        weights = sorted(weights, reverse=True)
+        for i, c in enumerate(weights):
+            if c > R:
+                continue
+            bit = B.relu(1 - B.relu(c - r, f"{label}:bit{c}:gap"), f"{label}:bit{c}")
+            out.append((c, bit))
             R = max(min(R, c - 1), R - c)
-            if k:
-                r = B.squash(r - bit * c, f"/{d}:r{k}", min_terms=2, known=(0, R))
+            if i + 1 < len(weights):
+                r = B.squash(r - bit * c, f"{label}:r{c}", min_terms=2, known=(0, R))
         return out
 
     def bit(e) -> Aff:

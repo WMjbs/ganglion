@@ -1,8 +1,9 @@
 """Integer ReLU network: a stack of affine layers, ReLU on all but the last."""
 from __future__ import annotations
 
+import hashlib
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import numpy as np
 
@@ -19,6 +20,25 @@ class Network:
     input_labels: list
     output_labels: list
     layers: list
+    # Lemmas a builder states about its hidden units (see symbolic.py).  The verifier proves each one
+    # before using it, so a wrong claim costs time, never soundness.  Tied to the weights by a digest:
+    # once the layers change (shrink, hand edits) the claims are ignored.
+    claims: list = field(default_factory=list)
+    claims_digest: str = ""
+
+    def digest(self) -> str:
+        h = hashlib.sha256()
+        for L in self.layers:
+            h.update(np.ascontiguousarray(L.W, dtype=np.int64).tobytes())
+            h.update(np.ascontiguousarray(L.b, dtype=np.int64).tobytes())
+            h.update(bytes([L.relu]) + repr(L.W.shape).encode())
+        return h.hexdigest()[:16]
+
+    def set_claims(self, claims: list) -> None:
+        self.claims, self.claims_digest = list(claims), self.digest()
+
+    def valid_claims(self) -> list:
+        return self.claims if self.claims and self.claims_digest == self.digest() else []
 
     def forward(self, X) -> np.ndarray:
         """X: (n_inputs,) or (batch, n_inputs) integers."""
@@ -54,7 +74,7 @@ class Network:
 
     # -- serialization
     def to_dict(self) -> dict:
-        return {
+        d = {
             "format": "ganglion-net/0.1",
             "inputs": self.input_labels,
             "outputs": self.output_labels,
@@ -62,6 +82,9 @@ class Network:
                 {"W": L.W.tolist(), "b": L.b.tolist(), "relu": L.relu} for L in self.layers
             ],
         }
+        if self.valid_claims():
+            d["claims"] = {"digest": self.claims_digest, "items": self.claims}
+        return d
 
     @classmethod
     def from_dict(cls, d: dict) -> "Network":
@@ -81,7 +104,11 @@ class Network:
             raise ValueError(f"last layer has {prev} units but {len(d['outputs'])} outputs are declared")
         if layers and layers[-1].relu:
             raise ValueError("last layer must be linear (relu: false)")
-        return cls(list(d["inputs"]), list(d["outputs"]), layers)
+        net = cls(list(d["inputs"]), list(d["outputs"]), layers)
+        c = d.get("claims")
+        if isinstance(c, dict) and isinstance(c.get("items"), list):
+            net.claims, net.claims_digest = c["items"], str(c.get("digest", ""))
+        return net
 
     def save(self, path: str) -> None:
         with open(path, "w", encoding="utf-8") as f:

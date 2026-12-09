@@ -14,6 +14,12 @@ Everything is exact integer arithmetic:
 
 INFEASIBLE means no such input exists: a proof over the whole input space.
 A solution is a real counterexample; it is re-checked with the interpreter and a concrete forward pass.
+
+Claims (cut points).  A network may carry lemmas about its hidden units (Network.claims, written by the
+compiler): "unit j of layer l lies in [lo, hi]" or "this affine sum of layer l equals the rules' term
+x*y / floor(t/d)".  Each is proved first, as its own small question over the model built so far, and only
+then added as a constraint; an unproved claim is dropped.  So claims never weaken the proof, they only
+split it: a 1e9-range product feeding a long division is hopeless as one question, easy as a chain.
 """
 from __future__ import annotations
 
@@ -23,7 +29,8 @@ from typing import Optional
 
 import numpy as np
 
-from .ast import And, BoolT, Cmp, EnumT, IntT, LinCmp, LinExpr, Not, Or, Program, Ref, domain_size, is_div, lin_range, term_range
+from .ast import (And, BoolT, Cmp, EnumT, IntT, LinCmp, LinExpr, Not, Or, Program, Ref, domain_size, is_div,
+                  key_from_json, lin_range, term_range)
 from .codec import DecodeError, decode, encode, encode_value, input_labels, output_labels
 from .interp import step
 from .network import Network
@@ -45,7 +52,7 @@ class SymReport:
     def summary(self) -> str:
         if self.status == "proved":
             return (f"VERIFIED (symbolic): no input among all {self.space} cases makes the network differ "
-                    f"from the rules - CP-SAT proof, {self.seconds:.1f}s")
+                    f"from the rules - CP-SAT proof, {self.seconds:.1f}s" + (f"; {self.detail}" if self.detail else ""))
         if self.status == "counterexample":
             return f"FAILED (symbolic): found an input where the network differs ({self.seconds:.1f}s)"
         return f"UNKNOWN (symbolic): solver stopped without an answer ({self.detail}, {self.seconds:.1f}s)"
@@ -61,7 +68,9 @@ def _space(prog: Program) -> int:
 BOUND_LIMIT = 1 << 40  # hidden-unit interval bounds past this are re-derived by the solver
 
 
-def symbolic_verify(prog: Program, net: Network, time_limit: float = 300.0, workers: int = 8) -> SymReport:
+def symbolic_verify(prog: Program, net: Network, time_limit: float = 300.0, workers: int = 8,
+                    log=None) -> SymReport:
+    """`log`: optional callable(str) for progress (claims, sub-questions)."""
     from ortools.sat.python import cp_model
 
     if net.input_labels != input_labels(prog) or net.output_labels != output_labels(prog):
@@ -105,11 +114,42 @@ def symbolic_verify(prog: Program, net: Network, time_limit: float = 300.0, work
             m.Add(t <= d * q + d - 1)
             prods[key] = q
         if key not in prods:
+            # x*y spelled out over the bits of the factor with the smaller range:
+            #   y - lo_y = sum 2^k b_k,  x*y = lo_y*x + sum 2^k z_k,  z_k = b_k ? x : 0
+            # (CP-SAT's own multiplication constraint stalls on ranges like 30000 x 10000)
+            a, b = key
+            ta, tb = types_[a], types_[b]
+            x, y = (a, b) if tb.hi - tb.lo <= ta.hi - ta.lo else (b, a)
+            tx, ty = types_[x], types_[y]
             lo, hi = term_range(key, types_)
             p = m.NewIntVar(lo, hi, "")
-            m.AddMultiplicationEquality(p, [var[key[0]], var[key[1]]])
+            zs = [partial(y, ty.lo, k, x) for k in range(len(bits_of(y, ty.lo)))]
+            m.Add(p == ty.lo * var[x] + sum((1 << k) * z for k, z in enumerate(zs)))
             prods[key] = p
         return prods[key]
+
+    bit_cache = {}
+
+    def bits_of(key, lo):
+        """Bool vars b_k with term(key) - lo = sum 2^k b_k (the term must be >= lo)."""
+        if (key, lo) not in bit_cache:
+            tlo, thi = term_range(key, types_)
+            if tlo < lo:
+                raise ValueError("bits below the term's range")
+            bits = [m.NewBoolVar("") for _ in range((thi - lo).bit_length())]
+            m.Add(sum((1 << k) * bk for k, bk in enumerate(bits)) == term(key) - lo)
+            bit_cache[(key, lo)] = bits
+        return bit_cache[(key, lo)]
+
+    def partial(key, lo, k, x):
+        """bit k of (term(key) - lo), times variable x."""
+        if (key, lo, k, x) not in bit_cache:
+            bk, tx = bits_of(key, lo)[k], types_[x]
+            z = m.NewIntVar(min(0, tx.lo), max(0, tx.hi), "")
+            m.Add(z == var[x]).OnlyEnforceIf(bk)
+            m.Add(z == 0).OnlyEnforceIf(bk.Not())
+            bit_cache[(key, lo, k, x)] = z
+        return bit_cache[(key, lo, k, x)]
 
     # ------------------------------------------------------------ rule conditions
     def lit(e):
@@ -244,8 +284,75 @@ def symbolic_verify(prog: Program, net: Network, time_limit: float = 300.0, work
             out.append(int(np.floor(bound)) if sense > 0 else int(np.ceil(bound)))
         return out[1], out[0]
 
+    # ------------------------------------------------------------ claims
+    claims = {}
+    for c in net.valid_claims():
+        claims.setdefault(c.get("layer"), []).append(c)
+    tally = {"proved": 0, "dropped": 0}
+
+    def holds(violations) -> bool:
+        """True when none of the given constraints can hold (each one checked alone)."""
+        for v in violations:
+            left = time_limit - (time.time() - t0)
+            if left <= 1:
+                return False
+            sub = m.clone()
+            sub.Add(v)
+            s = cp_model.CpSolver()
+            s.parameters.num_workers = workers
+            s.parameters.max_time_in_seconds = min(left, max(5.0, time_limit / 20))
+            if s.Solve(sub) != cp_model.INFEASIBLE:
+                return False
+        return True
+
+    def use_claims(li, nxt):
+        for c in claims.get(li, []):
+            try:
+                if c["kind"] == "range":
+                    j = int(c["unit"])
+                    e, lo, hi = nxt[j]
+                    nlo, nhi = max(lo, int(c["lo"])), min(hi, int(c["hi"]))
+                    if (nlo, nhi) == (lo, hi):
+                        continue  # nothing new
+                    if nlo > nhi:
+                        raise ValueError("empty range")
+                    ok = holds(([e >= nhi + 1] if nhi < hi else []) + ([e <= nlo - 1] if nlo > lo else []))
+                    if ok:
+                        m.Add(e <= nhi)
+                        m.Add(e >= nlo)
+                        nxt[j] = (e, nlo, nhi)
+                elif c["kind"] == "term":
+                    e = sum(int(w) * nxt[int(j)][0] for j, w in c["coef"]) + int(c["const"])
+                    want = term(key_from_json(c["term"]))
+                    ok = holds([e - want >= 1, want - e >= 1])
+                    if ok:
+                        m.Add(e == want)
+                elif c["kind"] == "bit":
+                    e = sum(int(w) * nxt[int(j)][0] for j, w in c["coef"]) + int(c["const"])
+                    key, lo_ = key_from_json(c["term"]), int(c["lo"])
+                    k = int(c["k"])
+                    if not 0 <= k < len(bits_of(key, lo_)):
+                        want = 0
+                    elif "times" in c:
+                        if not isinstance(types_.get(c["times"]), IntT):
+                            raise ValueError("times needs an int variable")
+                        want = partial(key, lo_, k, c["times"])
+                    else:
+                        want = bits_of(key, lo_)[k]
+                    ok = holds([e - want >= 1, want - e >= 1])
+                    if ok:
+                        m.Add(e == want)
+                else:
+                    ok = False
+            except (KeyError, IndexError, TypeError, ValueError):
+                ok = False
+            tally["proved" if ok else "dropped"] += 1
+            if log:
+                log(f"claim layer {li} {c.get('kind')} {c.get('unit', c.get('term'))}: "
+                    f"{'proved' if ok else 'dropped'} at {time.time() - t0:.1f}s")
+
     cur = units
-    for layer in net.layers:
+    for li, layer in enumerate(net.layers):
         nxt = []
         for j in range(layer.W.shape[0]):
             terms, lo, hi = [], int(layer.b[j]), int(layer.b[j])
@@ -274,6 +381,8 @@ def symbolic_verify(prog: Program, net: Network, time_limit: float = 300.0, work
                 m.Add(hv == 0).OnlyEnforceIf(on.Not())
                 m.Add(z <= 0).OnlyEnforceIf(on.Not())
                 nxt.append((hv, 0, hi))
+        if layer.relu:
+            use_claims(li, nxt)
         cur = nxt
 
     # ------------------------------------------------------------ "some unit differs"
@@ -282,11 +391,14 @@ def symbolic_verify(prog: Program, net: Network, time_limit: float = 300.0, work
     space = _space(prog)
     solver = cp_model.CpSolver()
     solver.parameters.num_workers = workers
+    # LP relaxation in the search: after the claims, the output questions are mostly linear relations
+    # (required - Q >= 1 with Q = q) that bound propagation alone cannot see (90 s -> 4 s on margin_collateral_v3)
+    solver.parameters.linearization_level = 2
     found = None
     # also split on which rule fires: inside one case the expected value is a single affine function
     cases = [f for f, _ in fires]
-    for (y, lo, hi), e in zip(cur, expected):
-        for sign, f in ((s_, f_) for s_ in (1, -1) for f_ in cases):
+    for ui, ((y, lo, hi), e) in enumerate(zip(cur, expected)):
+        for sign, ci, f in ((s_, i_, f_) for s_ in (1, -1) for i_, f_ in enumerate(cases)):
             left = time_limit - (time.time() - t0)
             if left <= 0:
                 return SymReport("unknown", space, time.time() - t0, detail="time limit")
@@ -295,6 +407,9 @@ def symbolic_verify(prog: Program, net: Network, time_limit: float = 300.0, work
             sub.AddBoolAnd([f])
             solver.parameters.max_time_in_seconds = left
             st = solver.Solve(sub)
+            if log:
+                log(f"output check unit {ui} sign {sign} case {ci}: "
+                    f"{solver.StatusName(st)} at {time.time() - t0:.1f}s")
             if st in (cp_model.FEASIBLE, cp_model.OPTIMAL):
                 found = solver
                 break
@@ -304,7 +419,8 @@ def symbolic_verify(prog: Program, net: Network, time_limit: float = 300.0, work
             break
     secs = time.time() - t0
     if found is None:
-        return SymReport("proved", space, secs)
+        lemmas = f"{tally['proved']} claims proved, {tally['dropped']} dropped" if sum(tally.values()) else ""
+        return SymReport("proved", space, secs, detail=lemmas)
 
     # read the counterexample back and confirm it concretely (never trust the model blindly)
     def value_of(v):

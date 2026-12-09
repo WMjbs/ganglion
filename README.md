@@ -21,6 +21,9 @@
 >   saturating at the declared range) and int states (counters, timers). Compiled exactly with a one-neuron
 >   `bit · v` product; proved symbolically even for ranges up to 10^6. The optimizing compiler handles it too
 >   (linear literals, `cube · clamp(v)` product neurons): e.g. a parking counter 33 → 12 neurons, a PIN lock 28 → 10.
+>   Wide products and divisions are built bit by bit; the compiler attaches lemmas (bits, partial products, quotient)
+>   that the verifier proves one at a time before using them (cut points), so a 1.8×10^13-case problem with a
+>   3×10^8-range product feeding a rounding division is proved in ~8 s instead of timing out.
 >
 > | example | plain compiler | optimizing compiler | Claude's hand design |
 > |---|---|---|---|
@@ -148,6 +151,8 @@ Claude가 손 설계에서 찾은 요령(억제 뉴런, bool을 큰 가중치로
 - 자연어 → 규칙 예시: [examples/enemy_ai.gn](examples/enemy_ai.gn) (게임 적 AI, 12,726가지 경우 검증 ✅), [examples/irrigation.gn](examples/irrigation.gn) (정원 물주기, 정수 입력 2개 + 상태, 9,696가지 경우 검증 ✅)
 - **기호적 검증**: 전수 확인이 불가능한 큰 문제도 CP-SAT로 "다른 출력을 내는 입력이 없음"을 증명한다.
   [examples/irrigation_fine.gn](examples/irrigation_fine.gn)(약 4.1억 가지): AI 망 13개 0.1초, 컴파일러 망 39개 30초에 증명. 자세한 내용은 [docs/design.md §5.1](docs/design.md).
+  큰 곱·나눗셈은 컴파일러가 붙인 **보조정리**(비트, 부분곱, 몫 등)를 검증기가 하나씩 먼저 증명하고 쌓아서 푼다. 증명 못 한 보조정리는 버리므로 결과의 엄밀성은 그대로다.
+  예: 증거금 전체 범위판(1.8·10¹³가지, 989뉴런) 900초에도 답 없음 → 8초에 증명 ([docs/design.md §5.2](docs/design.md)).
 - AI용 기계 판독 피드백: `python -m ganglion verify FILE.gn --net NET.json --json`
 
 ## 문서

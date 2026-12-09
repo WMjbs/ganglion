@@ -149,6 +149,25 @@ def is_div(key) -> bool:
     return isinstance(key, tuple) and len(key) == 4 and key[0] == "/"
 
 
+def key_to_json(key):
+    """Term key as JSON: "x", ["*", "x", "y"], or ["/", [[key, coef], ...], const, d]."""
+    if isinstance(key, str):
+        return key
+    if is_div(key):
+        return ["/", [[key_to_json(k), c] for k, c in key[1]], key[2], key[3]]
+    return ["*", key[0], key[1]]
+
+
+def key_from_json(j):
+    if isinstance(j, str):
+        return j
+    if j[0] == "/":
+        return ("/", tuple((key_from_json(k), int(c)) for k, c in j[1]), int(j[2]), int(j[3]))
+    if j[0] == "*":
+        return (str(j[1]), str(j[2]))
+    raise ValueError(f"bad term key {j!r}")
+
+
 def term_value(key, env: dict) -> int:
     if isinstance(key, str):
         return env[key]
