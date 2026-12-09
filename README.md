@@ -8,7 +8,7 @@
 > small **integer-weight ReLU network that behaves exactly like the rules**: no training, no approximation.
 > An AI writes the rules (`.gn` language) and may hand-design weights; a compiler produces weights automatically;
 > a verifier **proves** the network equals the rules on every input (exhaustively, or symbolically with CP-SAT for
-> spaces of 10^8+ cases), and counterexamples go back to the AI.
+> spaces of 10^8+ cases, every "no such input" answer re-checked by Z3), and counterexamples go back to the AI.
 >
 > - **Exact by construction and by proof**: integer weights, exact arithmetic, one step checked for every
 >   (input, state) pair, so any number of steps is correct by induction.
@@ -26,6 +26,9 @@
 >   3×10^8-range product feeding a rounding division is proved in ~8 s instead of timing out.
 >   With proofs no longer tied to interval-friendly shapes, the circuits use one layer per bit, and the optimizing
 >   compiler lifts products/divisions into a front network: that problem went from 989 to 188 neurons (still proved).
+> - **Two solvers**: OR-Tools 9.15's CP-SAT was caught calling satisfiable models INFEASIBLE when big coefficients
+>   meet big domains (smallest case: 3 variables, 2 constraints; fixed in 10.0.0rc1). Since a proof here *is* an
+>   INFEASIBLE answer, every one of them is asked again of Z3 (exact integers, no shared code) - see docs/design.md 5.3.
 >
 > | example | plain compiler | optimizing compiler | Claude's hand design |
 > |---|---|---|---|
@@ -39,7 +42,7 @@
 >
 > The working loop is: *give a new problem → an AI beats the compiler by hand → turn the trick into a general
 > rewrite rule → the compiler catches up.* New problems, smaller hand designs and new rules are all welcome.
-> Quick start: `pip install numpy ortools`, then `python -m ganglion verify examples/ev_charger.gn`
+> Quick start: `pip install numpy ortools z3-solver`, then `python -m ganglion verify examples/ev_charger.gn`
 > and `python -m unittest discover -s tests`.
 
 **문제를 주면 AI가 신경망의 크기를 정하고 가중치를 만들어, 그 신경망이 원래 로직대로 동작하게 하는 프로젝트.**
@@ -68,8 +71,8 @@ python -m ganglion shrink  examples/traffic_light.gn --net examples/ai_nets/traf
 python -m unittest discover -s tests                         # 테스트
 ```
 
-`shrink`와 기호적 검증은 OR-Tools가 필요하다. 경우의 수가 `--limit`(기본 10⁶)를 넘으면 `verify`는 자동으로 기호적 검증을 쓴다. 프로젝트 안의 가상환경 `.venv`에 설치되어 있다:
-`.venv/Scripts/python -m ganglion shrink ...` (Windows). 새로 만들 때: `python -m venv .venv && .venv/Scripts/python -m pip install numpy ortools`
+`shrink`와 기호적 검증은 OR-Tools가 필요하고, 기호적 검증은 Z3도 필요하다(CP-SAT의 모든 "해 없음"을 Z3로 다시 확인한다, [docs/design.md](docs/design.md) 5.3). 경우의 수가 `--limit`(기본 10⁶)를 넘으면 `verify`는 자동으로 기호적 검증을 쓴다. 프로젝트 안의 가상환경 `.venv`에 설치되어 있다:
+`.venv/Scripts/python -m ganglion shrink ...` (Windows). 새로 만들 때: `python -m venv .venv && .venv/Scripts/python -m pip install numpy ortools z3-solver`
 
 | 예제 | 단계 | 망 크기 (입력 → 은닉 → 출력) | 검증 |
 |---|---|---|---|

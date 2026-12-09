@@ -1,0 +1,9 @@
+ganglion invoice_late_interest
+
+input principal_won : int[0..10000000]
+input monthly_bp : int[0..150]
+output interest_won : int[0..100000] = 0
+output manual_review : bool = false
+
+rule principal_won*monthly_bp / 10000 > 100000 -> interest_won = 100000, manual_review = true
+else -> interest_won = principal_won*monthly_bp / 10000

@@ -476,6 +476,178 @@ class TestClaims(unittest.TestCase):
         self.assertEqual(back.valid_claims(), [])
         self.assertNotIn("claims", back.to_dict())
 
+    def test_claims_hold_and_magnitudes_fit_on_samples(self):
+        # every claim of every compiled product/division benchmark holds on sampled inputs (corners included),
+        # and no weight * unit product passes MAX_MAGNITUDE (it did: c*a ~ 2.8e20 in the one-layer bit shape,
+        # which only "worked" in numpy by int64 wrap-around and would be undefined behaviour in C)
+        import glob
+        from ganglion.ast import BoolT, EnumT, key_from_json, term_value
+        from ganglion.codec import encode
+        from ganglion.compiler import MAX_MAGNITUDE
+        from ganglion.optimize import _uses_products
+        rng = random.Random(3)
+        root = os.path.join(EXAMPLES, "..", "benchmarks", "problems")
+        for f in sorted(glob.glob(os.path.join(root, "*", "*.gn"))):
+            try:
+                p = parse_file(f)
+            except GangError:
+                continue
+            if not _uses_products(p):
+                continue
+            net = compile_program(p)
+            with self.subTest(f=os.path.basename(f)):
+                for i in range(40):
+                    env = {}
+                    for v in p.inputs + p.states:
+                        t = v.type
+                        if isinstance(t, BoolT):
+                            env[v.name] = rng.random() < 0.5
+                        elif isinstance(t, EnumT):
+                            env[v.name] = rng.choice(t.values)
+                        else:
+                            env[v.name] = t.lo if i == 0 else t.hi if i == 1 else rng.randint(t.lo, t.hi)
+                    h = [int(x) for x in encode(p, {v.name: env[v.name] for v in p.inputs},
+                                                {v.name: env[v.name] for v in p.states})]
+                    acts = []
+                    for L in net.layers:
+                        W, b = L.W.tolist(), L.b.tolist()
+                        for row in W:
+                            for w, x in zip(row, h):
+                                self.assertLessEqual(abs(w * x), MAX_MAGNITUDE)
+                        h = [sum(w * x for w, x in zip(row, h)) + c for row, c in zip(W, b)]
+                        if L.relu:
+                            h = [max(x, 0) for x in h]
+                        acts.append(h)
+                    for c in net.valid_claims():
+                        u = acts[c["layer"]]
+                        if c["kind"] == "range":
+                            self.assertTrue(c["lo"] <= u[c["unit"]] <= c["hi"], c)
+                            continue
+                        val = sum(w * u[j] for j, w in c["coef"]) + c["const"]
+                        tv = term_value(key_from_json(c["term"]), env)
+                        if c["kind"] == "bit":
+                            tv = ((tv - c["lo"]) >> c["k"]) & 1
+                            tv *= env[c["times"]] if "times" in c else 1
+                        self.assertEqual(val, tv, c)
+
+    def test_vacuous_model_is_refused(self):
+        # a model that excludes a real input would make any proof vacuous: it must be caught
+        from ortools.sat.python import cp_model
+        from ganglion.symbolic import _check_not_vacuous
+        p = parse(self.SRC)
+        m = cp_model.CpModel()
+        var = {v.name: m.NewIntVar(v.type.lo, v.type.hi, v.name) for v in p.inputs}
+        _check_not_vacuous(p, m, var, workers=2)              # fine: nothing excluded
+        m.Add(var["l"] >= 1)                                   # a "wrong bound": l = 0 is gone
+        with self.assertRaises(AssertionError):
+            _check_not_vacuous(p, m, var, workers=2)
+
+    def test_z3_translation_agrees_with_cpsat(self):
+        # crosscheck.py translates CP-SAT protos to Z3; on small random models (every constraint kind the
+        # verifier uses) both must agree on feasibility.  Numbers stay small: here CP-SAT is the reference.
+        from ortools.sat.python import cp_model
+        from ganglion.crosscheck import confirm_infeasible
+        rng = random.Random(11)
+        seen = {"sat": 0, "unsat": 0}
+        for _ in range(120):
+            m = cp_model.CpModel()
+            xs = [m.NewIntVar(-5, 5, "") for _ in range(3)]
+            bs = [m.NewBoolVar("") for _ in range(3)]
+            for _ in range(rng.randint(3, 8)):
+                kind = rng.choice(["lin", "enf", "or", "one", "max", "min"])
+                e = sum(rng.randint(-3, 3) * x for x in xs) + rng.randint(-4, 4)
+                if kind == "lin":
+                    m.Add(e >= rng.randint(0, 12))
+                elif kind == "enf":
+                    m.Add(e <= rng.randint(-12, 0)).OnlyEnforceIf(rng.choice(bs + [b.Not() for b in bs]))
+                elif kind == "or":
+                    m.AddBoolOr(rng.sample(bs, 2)).OnlyEnforceIf(rng.choice(bs).Not())
+                elif kind == "one":
+                    m.AddExactlyOne(bs)
+                elif kind == "max":
+                    m.AddMaxEquality(xs[0], [xs[1], xs[2] + rng.randint(-2, 2)])
+                else:
+                    m.AddMinEquality(xs[1], [xs[0], rng.randint(-3, 3)])
+            s = cp_model.CpSolver()
+            s.parameters.num_workers = 1
+            st = s.Solve(m)
+            self.assertIn(st, (cp_model.OPTIMAL, cp_model.INFEASIBLE))
+            self.assertEqual(confirm_infeasible(m, 10), st == cp_model.INFEASIBLE)
+            seen["unsat" if st == cp_model.INFEASIBLE else "sat"] += 1
+        self.assertGreater(min(seen.values()), 10, seen)
+
+    def test_z3_refuses_cpsat_false_infeasible(self):
+        # OR-Tools 9.15 calls this satisfiable model INFEASIBLE with presolve off (fixed in 10.0.0rc1):
+        # r = b = 0, on = 1 satisfies it.  Z3 must not confirm.
+        from ortools.sat.python import cp_model
+        from ganglion.crosscheck import confirm_infeasible
+        m = cp_model.CpModel()
+        r = m.NewIntVar(0, 13421772799, "r")
+        b, on = m.NewBoolVar("b"), m.NewBoolVar("on")
+        m.Add(-r + 6710886400 * b >= -3355443199).OnlyEnforceIf(on)
+        m.Add(-r + 6710886400 * b <= -3355443200).OnlyEnforceIf(on.Not())
+        self.assertFalse(confirm_infeasible(m, 10))
+
+    def test_local_proofs_hold_on_real_inputs(self):
+        # everything the cut-point prover proved (bounds, exact forms, facts) checked against real runs.
+        # It once "proved" textile's layer-29 units always on (CP-SAT called a satisfiable window empty)
+        import numpy as np
+        from ganglion.ast import BoolT, IntT, is_div
+        from ganglion.codec import input_labels
+        from ganglion.cutpoint import prove_claims
+        root = os.path.join(EXAMPLES, "..", "benchmarks", "problems")
+        rng = random.Random(7)
+        for name in ("textile_roll_invoice", "water_submeter_charge", "invoice_late_interest"):
+            p = parse_file(os.path.join(root, name, name + ".gn"))
+            net = compile_program(p)
+            trace = []
+            prove_claims(p, net, 300, 8, trace=trace)
+            labels = input_labels(p)
+            with self.subTest(problem=name):
+                for i in range(150):
+                    env = {}
+                    for v in p.inputs:
+                        t = v.type
+                        if isinstance(t, IntT):
+                            env[v.name] = rng.choice([t.lo, t.hi]) if i % 4 == 0 else rng.randint(t.lo, t.hi)
+                        elif isinstance(t, BoolT):
+                            env[v.name] = rng.randint(0, 1)
+                        else:
+                            env[v.name] = rng.choice(list(t.values))
+                    x = {lab: (int(env[lab.split("=")[0]] == lab.split("=")[1]) if "=" in lab else int(env[lab]))
+                         for lab in labels}
+
+                    def term(k):
+                        if isinstance(k, str):
+                            return x[k]
+                        if is_div(k):
+                            _, ts, c, d = k
+                            return (sum(cf * term(n) for n, cf in ts) + c) // d
+                        return term(k[0]) * term(k[1])
+
+                    def atom(a):
+                        if a[0] == "in":
+                            return x[a[1]]
+                        if a[0] == "term":
+                            return term(a[1])
+                        bit = ((term(a[1]) - a[2]) >> a[3]) & 1
+                        return bit * x[a[4]] if a[0] == "part" else bit
+
+                    def ev(f):
+                        return sum(c * atom(a) for a, c in f[0].items()) + f[1]
+
+                    h = np.array([x[lab] for lab in labels], dtype=object)
+                    for li, (nb, ne, nf) in enumerate(trace):
+                        L = net.layers[li]
+                        z = L.W.astype(object) @ h + L.b.astype(object)
+                        h = np.maximum(z, 0) if L.relu else z
+                        for j, (lo, hi) in enumerate(nb):
+                            self.assertTrue(lo <= z[j] <= hi, (li, j, env))
+                            if ne[j] is not None:
+                                self.assertEqual(ev(ne[j]), h[j], (li, j, env))
+                        for units, fc, ff in nf:
+                            self.assertEqual(sum(w * h[j] for j, w in units.items()) + fc, ev(ff), (li, env))
+
     def test_wide_product_into_rounding_division(self):
         # 18e12 inputs; product range 3e8, quotient 120001 values: hopeless as one question, ~10 s with claims
         p = parse_file(os.path.join(EXAMPLES, "..", "benchmarks", "problems", "margin_collateral",

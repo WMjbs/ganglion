@@ -1389,3 +1389,149 @@ step 6: in[restart=true, temp=15, limit_temp=2] state[exposure=30, age=5]
   최적화 컴파일러가 곱·나눗셈 항을 새 입력으로 떼어 낸 뒤 기존 컴파일러의 앞단 망과 합친다(docs/design.md §3.6).
   뉴런(`compile_best`): 증거금 전체 범위판 989 → 188(증명 30~70초), 배송 요금 전체 범위판 644 → 173(8초), 세제 투입기 160 → 58,
   책자 인쇄 115 → 32, 냉장 운송 141 → 87, 배송 요금 축소판 95 → 76, 증거금 축소판 59 → 35, 엔코더 37 → 27, 모종판 63 → 55. 모두 검증 통과.
+
+## 5차: 비트당 1층 + 최적화 컴파일러 곱·나눗셈 (TASK5)
+
+경우의 수는 선언된 입력과 상태의 조합이다. 각 파일에서 `compile --plain` → `compile` → `verify` → `run`을 차례로 실행했다. 시간 열은 명령 전체의 벽시계 초다. 검증 결과에 나온 CP-SAT 시간은 증명 자체에 걸린 시간이다. 전수 검증과 증명 결과 줄 없이 종료된 명령은 claims를 `—`로 표시했다. 600초 제한에 걸린 명령은 0개다. 측정은 `17c8249`의 코드에서 완료했다. 마지막 측정 뒤 작업 트리의 `ganglion/compiler.py`에 별도 변경이 생겼다.
+
+| 문제 | 새/재측정 | 경우의 수 | 4차 기존 뉴런 | 기존(--plain) 뉴런 / 층 | 최적화 뉴런 / 층 | 검증 결과 | claims (proved / dropped) | 시간(compile --plain / compile / verify) | 시나리오 |
+|---|---|---|---|---|---|---|---|---|---|
+| [`parcel_volume_tariff_v3`](problems/parcel_volume_tariff/parcel_volume_tariff_v3.gn) | 재측정 | 480,000,000,000 | — | 189 / 26 | 173 / 24 | `VERIFIED (symbolic): no input among all 480000000000 cases makes the network differ from the rules - CP-SAT proof, 11.3s; 97 claims proved, 0 dropped` | 97 / 0 | 0.283 / 3.096 / 14.439 | 5/5 `network agrees` |
+| [`parcel_volume_tariff_v3_small`](problems/parcel_volume_tariff/parcel_volume_tariff_v3_small.gn) | 재측정 | 60,000,000 | 107 | 89 / 12 | 76 / 6 | `VERIFIED (symbolic): no input among all 60000000 cases makes the network differ from the rules - CP-SAT proof, 0.4s; 3 claims proved, 0 dropped` | 3 / 0 | 0.241 / 3.120 / 3.498 | 6/6 `network agrees` |
+| [`margin_collateral_v3`](problems/margin_collateral/margin_collateral_v3.gn) | 재측정 | 18,002,700,100,001 | — | 192 / 36 | 188 / 35 | `VERIFIED (symbolic): no input among all 18002700100001 cases makes the network differ from the rules - CP-SAT proof, 202.0s; 147 claims proved, 0 dropped` | 147 / 0 | 0.300 / 2.479 / 205.235 | 6/6 `network agrees` |
+| [`margin_collateral_v3_small`](problems/margin_collateral/margin_collateral_v3_small.gn) | 재측정 | 220,132 | 98 | 39 / 10 | 35 / 9 | `VERIFIED: matches the rules on all 220132 cases` | — | 0.260 / 2.327 / 5.237 | 6/6 `network agrees` |
+| [`cold_chain_handoff_v3`](problems/cold_chain_handoff/cold_chain_handoff_v3.gn) | 재측정 | 10,389,960 | 226 | 141 / 8 | 87 / 5 | `VERIFIED (symbolic): no input among all 10389960 cases makes the network differ from the rules - CP-SAT proof, 0.8s; 2 claims proved, 0 dropped` | 2 / 0 | 0.255 / 24.927 / 25.965 | 6/6 `network agrees` |
+| [`laundry_dose_pump`](problems/laundry_dose_pump/laundry_dose_pump.gn) | 재측정 | 1,460 | 1,103 | 69 / 15 | 58 / 13 | `VERIFIED: matches the rules on all 1460 cases` | — | 0.254 / 1.448 / 1.461 | 6/6 `network agrees` |
+| [`rail_encoder_bin`](problems/rail_encoder_bin/rail_encoder_bin.gn) | 재측정 | 2,501 | 93 | 37 / 6 | 27 / 4 | `VERIFIED: matches the rules on all 2501 cases` | — | 0.238 / 1.382 / 1.446 | 6/6 `network agrees` |
+| [`market_stall_rental`](problems/market_stall_rental/market_stall_rental.gn) | 재측정 | 420,012 | 40 | 29 / 4 | 29 / 4 | `VERIFIED: matches the rules on all 420012 cases` | — | 0.231 / 0.270 / 4.419 | 6/6 `network agrees` |
+| [`booklet_imposition`](problems/booklet_imposition/booklet_imposition.gn) | 재측정 | 384 | 586 | 46 / 11 | 32 / 9 | `VERIFIED: matches the rules on all 384 cases` | — | 0.285 / 1.446 / 1.462 | 6/6 `network agrees` |
+| [`seed_tray_loading`](problems/seed_tray_loading/seed_tray_loading.gn) | 재측정 | 423,729 | 107 | 57 / 10 | 55 / 4 | `VERIFIED: matches the rules on all 423729 cases` | — | 0.258 / 1.664 / 6.590 | 6/6 `network agrees` |
+| [`textile_roll_invoice`](problems/textile_roll_invoice/textile_roll_invoice.gn) | 새 | 20,000,330,001 | — | 223 / 51 | 217 / 50 | `error: could not bound a hidden unit for the symbolic check (MODEL_INVALID: )` | — | 0.258 / 1.581 / 3.822 | 5/5 `network agrees` |
+| [`water_submeter_charge`](problems/water_submeter_charge/water_submeter_charge.gn) | 새 | 30,006,005,001 | — | 187 / 44 | 181 / 43 | `error: could not bound a hidden unit for the symbolic check (MODEL_INVALID: )` | — | 0.259 / 1.504 / 2.997 | 5/5 `network agrees` |
+| [`invoice_late_interest`](problems/invoice_late_interest/invoice_late_interest.gn) | 새 | 1,510,000,151 | — | 129 / 32 | 123 / 31 | `error: could not bound a hidden unit for the symbolic check (INFEASIBLE: )` | — | 0.246 / 1.485 / 16.111 | 5/5 `network agrees` |
+
+### D(버그 의심) 3건
+
+세 문제 모두 컴파일에 성공했다. 기호 검증은 은닉 뉴런의 범위를 계산하는 단계에서 오류를 반환했다(종료 코드 2). 각 문제의 시나리오 5개에서는 망·규칙·수계산이 일치했다.
+
+#### `textile_roll_invoice`
+
+```powershell
+.venv/Scripts/python -m ganglion verify benchmarks/problems/textile_roll_invoice/textile_roll_invoice.gn
+```
+
+```text
+error: could not bound a hidden unit for the symbolic check (MODEL_INVALID: )
+```
+
+#### `water_submeter_charge`
+
+```powershell
+.venv/Scripts/python -m ganglion verify benchmarks/problems/water_submeter_charge/water_submeter_charge.gn
+```
+
+```text
+error: could not bound a hidden unit for the symbolic check (MODEL_INVALID: )
+```
+
+#### `invoice_late_interest`
+
+```powershell
+.venv/Scripts/python -m ganglion verify benchmarks/problems/invoice_late_interest/invoice_late_interest.gn
+```
+
+```text
+error: could not bound a hidden unit for the symbolic check (INFEASIBLE: )
+```
+
+### 검증 시간과 뉴런 수
+
+- `verify` 벽시계 상위 3개는 `margin_collateral_v3` 205.235초, `cold_chain_handoff_v3` 25.965초, `invoice_late_interest` 16.111초(오류 종료)다.
+- CP-SAT 증명 시간 상위 3개는 `margin_collateral_v3` 202.0초, `parcel_volume_tariff_v3` 11.3초, `cold_chain_handoff_v3` 0.8초다.
+- 4차 표에서 뉴런 수를 측정한 8개 파일은 모두 이번 `--plain`과 기본 `compile`에서 뉴런이 줄었다. 4차에 컴파일 오류였던 택배 요금·증거금 전체판은 이번 검증을 통과했다.
+- 4차의 `run` 명령을 그대로 실행해 59/59스텝에서 망·규칙·수계산이 일치했다. 새 문제는 15/15스텝에서 일치했다. 기호 검증이 완료된 4개 파일의 보조정리는 모두 증명됐다(249개, 탈락 0개).
+- `.venv/pyvenv.cfg`의 `home`을 기존 로컬 Python 3.10.15에 임시 연결했다. NumPy 2.2.6과 OR-Tools 9.15.6755를 사용했다. 측정 뒤 원본 설정과 바이트 일치를 확인했다(SHA-256 `D33F48E16BED0ED268B0D6C78859EBED337E3C266C6F91161B12CCAEF97AD3E3`).
+
+### 새 문제 시나리오 재현
+
+<details>
+<summary>textile_roll_invoice · 5/5 일치</summary>
+
+표의 분자는 두 입력의 곱이다. 분자를 100으로 나눈 내림값을 상한 적용 전 금액으로 썼다. 출력 `invoice_won` 및 `manual_review`는 수계산과 일치했다.
+
+| 스텝 | `length_cm` | `won_per_m` | 분자 | 상한 적용 전 금액(원) | 청구액(원) | 별도 검토 | 확인 |
+|---|---:|---:|---:|---:|---:|---|---|
+| 정확히 나누어떨어짐 | 100 | 12,999 | 1,299,900 | 12,999 | 12,999 | `false` | 일치 |
+| 다음 배수보다 1 작음 | 101 | 12,999 | 1,312,899 | 13,128 | 13,128 | `false` | 일치 |
+| 상한과 같음 | 100,000 | 50,000 | 5,000,000,000 | 50,000,000 | 50,000,000 | `false` | 일치 |
+| 상한 초과 및 포화 | 250,000 | 80,000 | 20,000,000,000 | 200,000,000 | 50,000,000 | `true` | 일치 |
+| 0 | 0 | 80,000 | 0 | 0 | 0 | `false` | 일치 |
+
+```powershell
+.venv/Scripts/python -m ganglion run benchmarks/problems/textile_roll_invoice/textile_roll_invoice.gn 'length_cm=100,won_per_m=12999' 'length_cm=101,won_per_m=12999' 'length_cm=100000,won_per_m=50000' 'length_cm=250000,won_per_m=80000' 'length_cm=0,won_per_m=80000'
+```
+
+</details>
+
+<details>
+<summary>water_submeter_charge · 5/5 일치</summary>
+
+표의 분자는 두 입력의 곱에 500을 더한 값이다. 분자를 1,000으로 나눈 내림값을 상한 적용 전 금액으로 썼다. 출력 `charge_won` 및 `manual_review`는 수계산과 일치했다.
+
+| 스텝 | `usage_l` | `won_per_kl` | 분자 | 상한 적용 전 금액(원) | 청구액(원) | 별도 검토 | 확인 |
+|---|---:|---:|---:|---:|---:|---|---|
+| 정확히 나누어떨어짐 | 500 | 999 | 500,000 | 500 | 500 | `false` | 일치 |
+| 다음 배수보다 1 작음 | 499 | 1,001 | 499,999 | 499 | 499 | `false` | 일치 |
+| 상한과 같음 | 4,000,000 | 2,500 | 10,000,000,500 | 10,000,000 | 10,000,000 | `false` | 일치 |
+| 상한 초과 및 포화 | 6,000,000 | 5,000 | 30,000,000,500 | 30,000,000 | 10,000,000 | `true` | 일치 |
+| 0 | 0 | 5,000 | 500 | 0 | 0 | `false` | 일치 |
+
+```powershell
+.venv/Scripts/python -m ganglion run benchmarks/problems/water_submeter_charge/water_submeter_charge.gn 'usage_l=500,won_per_kl=999' 'usage_l=499,won_per_kl=1001' 'usage_l=4000000,won_per_kl=2500' 'usage_l=6000000,won_per_kl=5000' 'usage_l=0,won_per_kl=5000'
+```
+
+</details>
+
+<details>
+<summary>invoice_late_interest · 5/5 일치</summary>
+
+표의 분자는 두 입력의 곱이다. 분자를 10,000으로 나눈 내림값을 상한 적용 전 금액으로 썼다. 출력 `interest_won` 및 `manual_review`는 수계산과 일치했다.
+
+| 스텝 | `principal_won` | `monthly_bp` | 분자 | 상한 적용 전 금액(원) | 청구액(원) | 별도 검토 | 확인 |
+|---|---:|---:|---:|---:|---:|---|---|
+| 정확히 나누어떨어짐 | 120,000 | 1 | 120,000 | 12 | 12 | `false` | 일치 |
+| 다음 배수보다 1 작음 | 119,999 | 1 | 119,999 | 11 | 11 | `false` | 일치 |
+| 상한과 같음 | 10,000,000 | 100 | 1,000,000,000 | 100,000 | 100,000 | `false` | 일치 |
+| 상한 초과 및 포화 | 10,000,000 | 150 | 1,500,000,000 | 150,000 | 100,000 | `true` | 일치 |
+| 0 | 10,000,000 | 0 | 0 | 0 | 0 | `false` | 일치 |
+
+```powershell
+.venv/Scripts/python -m ganglion run benchmarks/problems/invoice_late_interest/invoice_late_interest.gn 'principal_won=120000,monthly_bp=1' 'principal_won=119999,monthly_bp=1' 'principal_won=10000000,monthly_bp=100' 'principal_won=10000000,monthly_bp=150' 'principal_won=10000000,monthly_bp=0'
+```
+
+</details>
+
+### 5차 후속 조치 (사람 + Claude)
+- **D 3건 → 해결.** 원인은 세 가지가 겹친 것이었다.
+  1. *범위 증명이 틀린 값을 냈다*: tighten이 CP-SAT의 "최댓값 구하기"를 썼다. 값이 크면 2,097,151처럼 틀린 경계(실제 8,437,733)를 돌려줬고, 그것이 실제 입력을 모델에서 빼 버렸다.
+     invoice의 `INFEASIBLE`이 이것이다. "z ≥ B+1은 불가능"이라는 INFEASIBLE 답만 쓰도록 바꿨다(B = 4ᵏ−1).
+     공허성 검사(모든 실제 입력이 모델 안에 있어야 함)를 더해서 같은 종류의 실수를 막는다.
+  2. *int64를 넘는 곱*: 비트당 1층 모양에서 `c·a`가 2.8·10²⁰까지 커졌다. 그래서 c·(R−c+1) > 2⁶⁰이면 2층 모양 `ReLU(1 − ReLU(c − r))`를 쓴다.
+     textile·water의 뉴런이 이 때문에 각각 7개 늘었다. **Codex가 측정하는 도중에 이 변경이 compiler.py에 들어갔다.** 위 표의 마지막 측정 뒤 생긴 변경이 이것이다. 측정값 자체는 `17c8249` 기준이다.
+  3. *진짜로 큰 경계를 실패로 처리*: 최적화 망의 `−3·10⁷ · ReLU(q − 10⁷) + q`는 실제로 −6·10¹⁴까지 간다.
+     더 좁은 경계가 없을 때 tighten이 오류를 냈다. 이제 구간 경계가 2⁶⁰ 안이면 그대로 쓴다(구간 경계는 항상 참).
+- **CP-SAT 오답 발견 → 모든 "해 없음"을 Z3로 다시 확인** (docs/design.md §5.3).
+  - OR-Tools 9.15가 해 있는 모델을 INFEASIBLE이라고 답하는 것을 textile에서 찾았다. 최소 재현은 변수 3개, 제약 2개다. 10.0.0rc1에서는 고쳐져 있다.
+  - 증명이 기대는 INFEASIBLE을 이제 전부 Z3(정확한 정수 연산)에도 묻는다.
+- **절단점 국소 증명기** (`ganglion/cutpoint.py`): 주장을 작은 창 모델에서 하나씩 증명한다.
+  - 쌍둥이 ReLU의 관계를 직접 넣어 CP-SAT의 느린 전파(문제 하나에 140초)를 없앴다.
+  - 국소 증명이 만든 모든 사실을 실제 입력으로 대조하는 테스트를 더했다.
+- 재측정 (기본 `verify` = 최적화 망, Z3 확인 포함, 모든 주장 증명, 탈락 0):
+
+| 문제 | 경우의 수 | 5차 결과 | 지금 | Z3로 확인한 "해 없음" |
+|---|---|---|---|---|
+| textile_roll_invoice | 20,000,330,001 | 오류 (MODEL_INVALID) | 증명 65.6초, 주장 229개 | 408개, 18.4초 |
+| water_submeter_charge | 30,006,005,001 | 오류 (MODEL_INVALID) | 증명 49.9초, 주장 190개 | 346개, 14.4초 |
+| invoice_late_interest | 1,510,000,151 | 오류 (INFEASIBLE) | 증명 32.6초, 주장 132개 | 258개, 9.4초 |
+| margin_collateral_v3 (기본 컴파일러) | 18,002,700,100,001 | 증명 202.0초 | 증명 75.3초, 주장 163개 | 300개, 11.6초 |
+| parcel_volume_tariff_v3 (기본 컴파일러) | 480,000,000,000 | 증명 11.3초 | 증명 20.8초, 주장 115개 | 197개, 7.0초 |

@@ -1,0 +1,9 @@
+ganglion water_submeter_charge
+
+input usage_l : int[0..6000000]
+input won_per_kl : int[0..5000]
+output charge_won : int[0..10000000] = 0
+output manual_review : bool = false
+
+rule (usage_l*won_per_kl + 500) / 1000 > 10000000 -> charge_won = 10000000, manual_review = true
+else -> charge_won = (usage_l*won_per_kl + 500) / 1000

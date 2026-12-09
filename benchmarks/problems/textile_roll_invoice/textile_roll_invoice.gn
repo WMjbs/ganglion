@@ -1,0 +1,9 @@
+ganglion textile_roll_invoice
+
+input length_cm : int[0..250000]
+input won_per_m : int[0..80000]
+output invoice_won : int[0..50000000] = 0
+output manual_review : bool = false
+
+rule length_cm*won_per_m / 100 > 50000000 -> invoice_won = 50000000, manual_review = true
+else -> invoice_won = length_cm*won_per_m / 100

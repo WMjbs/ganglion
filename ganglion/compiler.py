@@ -32,6 +32,7 @@ class CompileError(Exception):
 
 
 MAX_PRODUCT_RANGE = 1000  # step-by-step x*y and division are capped here (the bit-by-bit builds are not)
+MAX_MAGNITUDE = 1 << 60  # largest |weight * unit| a one-layer bit may create (int64 forward pass, CP-SAT)
 BINARY_FROM = 12  # a quotient with this many steps, or a product factor with this many values, is also built bit by bit
 
 
@@ -418,11 +419,15 @@ def _compile(prog: Program, binary_from, used: list, front=None, front_labels=No
         R = hi - q0 * d
         out = Aff(c=q0)
         bits = peel(t - q0 * d, R, [(1 << k) * d for k in range((R // d).bit_length())], f"/{d}")
+        top = q0
         for i, (c, bit) in enumerate(bits):
             B.claim_bit(bit, key, q0, (c // d).bit_length() - 1)
             out = out + bit * (c // d)
+            top += c // d
             if i + 1 < len(bits):
-                out = B.squash(out, f"/{d}:acc{c}", min_terms=2)
+                # the bit is a - b, which interval arithmetic sees as [-R, R]: without the true range the
+                # running sum's offset became ~1e13 (a correct but absurd bias, and int64 trouble downstream)
+                out = B.squash(out, f"/{d}:acc{c}", min_terms=2, known=(q0, top))
         return out
 
     def peel(r, R, weights, label) -> list:
@@ -434,13 +439,22 @@ def _compile(prog: Program, binary_from, used: list, front=None, front_labels=No
         out = []
         weights = [c for c in sorted(weights, reverse=True) if c <= R]
         for i, c in enumerate(weights):
-            # one layer per bit:  a = ReLU(r - c + 1), b = ReLU(r - c), bit = a - b,  and r itself carried
-            # alongside, so the next remainder r - c*a + c*b is affine in this layer
-            a = B.relu(r - (c - 1), f"{label}:ge{c}:a", known=(0, R - c + 1))
-            b = B.relu(r - c, f"{label}:ge{c}:b", known=(0, R - c))
-            out.append((c, a - b))
-            if i + 1 < len(weights):
-                r = B.relu(r, f"{label}:r{c}", known=(0, R)) - a * c + b * c
+            last = i + 1 == len(weights)
+            if c * (R - c + 1) <= MAX_MAGNITUDE:
+                # one layer per bit:  a = ReLU(r - c + 1), b = ReLU(r - c), bit = a - b,  and r itself carried
+                # alongside, so the next remainder r - c*a + c*b is affine in this layer.  c*a alone can reach
+                # c*(R - c + 1) although r - c*a + c*b stays in [0, R]: hence the magnitude test
+                a = B.relu(r - (c - 1), f"{label}:ge{c}:a", known=(0, R - c + 1))
+                b = B.relu(r - c, f"{label}:ge{c}:b", known=(0, R - c))
+                out.append((c, a - b))
+                if not last:
+                    r = B.relu(r, f"{label}:r{c}", known=(0, R)) - a * c + b * c
+            else:
+                # two layers, small numbers: gap = ReLU(c - r) in [0, c], bit = ReLU(1 - gap) in [0, 1]
+                bit = B.relu(1 - B.relu(c - r, f"{label}:bit{c}:gap", known=(0, c)), f"{label}:bit{c}", known=(0, 1))
+                out.append((c, bit))
+                if not last:
+                    r = B.relu(r, f"{label}:r{c}", known=(0, R)) - bit * c
             R = max(min(R, c - 1), R - c)
         return out
 

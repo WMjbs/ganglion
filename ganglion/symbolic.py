@@ -66,6 +66,7 @@ def _space(prog: Program) -> int:
 
 
 BOUND_LIMIT = 1 << 40  # hidden-unit interval bounds past this are re-derived by the solver
+KEEP_LIMIT = 1 << 60  # ... and kept as they are when no smaller bound holds, up to this
 
 
 def symbolic_verify(prog: Program, net: Network, time_limit: float = 300.0, workers: int = 8,
@@ -262,29 +263,61 @@ def symbolic_verify(prog: Program, net: Network, time_limit: float = 300.0, work
                     pin(evars, f, [u[0] for u in state_units[v.name]])
             expected += evars
 
+    # ------------------------------------------------------------ second opinion
+    from . import crosscheck
+    z3_before = dict(crosscheck.STATS)
+
+    def confirm(sub, limit=None) -> bool:
+        """Every INFEASIBLE a proof rests on is asked again of Z3 (crosscheck.py): CP-SAT 9.15 has
+        answered INFEASIBLE on satisfiable models with big coefficients."""
+        left = time_limit - (time.time() - t0)
+        return crosscheck.confirm_infeasible(sub, max(5.0, min(left, limit or left)))
+
     # ------------------------------------------------------------ network forward pass
     def tighten(z, lo, hi):
         """Interval bounds compound through chains like long division's remainders (r - c*[r >= c]
-        sees the two step neurons as independent) and can pass int64.  Ask the solver for proven
-        bounds instead: the model so far only defines units from the inputs, so its max is the true max."""
+        sees the two step neurons as independent) and can pass int64.  Prove smaller bounds instead.
+        Only "no such input" (INFEASIBLE) answers are used: B is a bound once `z >= B + 1` is infeasible.
+        (Asking CP-SAT to maximize z was tried first: with objectives this large it returned a wrong
+        bound, 2,097,151 where z reaches 8,437,733, which silently cut real inputs out of the model.)"""
         out = []
         for sense, keep in ((1, hi), (-1, lo)):
             if abs(keep) <= BOUND_LIMIT:
                 out.append(keep)
                 continue
-            (m.Maximize if sense > 0 else m.Minimize)(z)
-            s = cp_model.CpSolver()
-            s.parameters.num_workers = workers
-            s.parameters.max_time_in_seconds = max(10.0, time_limit / 10)
-            st = s.Solve(m)
-            m.ClearObjective()
-            if st not in (cp_model.OPTIMAL, cp_model.FEASIBLE):
-                raise ValueError(f"could not bound a hidden unit for the symbolic check ({s.StatusName(st)}: {m.Validate()[:200]})")
-            bound = s.BestObjectiveBound()
-            out.append(int(np.floor(bound)) if sense > 0 else int(np.ceil(bound)))
+            found = None
+            for k in range(0, 63, 2):  # B = 1, 4, 16, ...: the first proven bound is within 4x of the truth
+                B = (1 << k) - 1
+                if B >= abs(keep):
+                    break
+                sub = m.clone()
+                sub.Add(sense * z >= B + 1)
+                s = cp_model.CpSolver()
+                s.parameters.num_workers = workers
+                s.parameters.max_time_in_seconds = max(10.0, time_limit / 20)
+                if s.Solve(sub) == cp_model.INFEASIBLE and confirm(sub):
+                    found = B
+                    break
+            if found is None:
+                # no smaller bound: the unit really is that large (water, optimized: -3e7 * relu(q - 1e7) + q
+                # reaches -6e14).  The interval bound is true, so it stays - as long as CP-SAT can hold it.
+                if abs(keep) <= KEEP_LIMIT:
+                    out.append(keep)
+                    continue
+                raise ValueError(f"could not bound a hidden unit for the symbolic check (layer {cur_layer[0]}, "
+                                 f"interval {lo}..{hi})")
+            m.Add(sense * z <= found)
+            out.append(found if sense > 0 else -found)
         return out[1], out[0]
 
     # ------------------------------------------------------------ claims
+    # first each claim in its own small model (cutpoint.py); what is proved there is added below without
+    # asking again, the rest is asked inside this model as before
+    local_ok = set()
+    if net.valid_claims():
+        from .cutpoint import prove_claims
+        listed = net.valid_claims()
+        local_ok = {id(listed[i]) for i in prove_claims(prog, net, time_limit / 2, workers, log)}
     claims = {}
     for c in net.valid_claims():
         claims.setdefault(c.get("layer"), []).append(c)
@@ -302,7 +335,7 @@ def symbolic_verify(prog: Program, net: Network, time_limit: float = 300.0, work
             s.parameters.num_workers = workers
             s.parameters.max_time_in_seconds = min(left, max(5.0, time_limit / 10))
             s.parameters.linearization_level = 2
-            if s.Solve(sub) != cp_model.INFEASIBLE:
+            if s.Solve(sub) != cp_model.INFEASIBLE or not confirm(sub):
                 return False
         return True
 
@@ -324,7 +357,8 @@ def symbolic_verify(prog: Program, net: Network, time_limit: float = 300.0, work
             nhi = min(hi, chi)
             if (nlo, nhi) == (lo, hi):
                 continue
-            ok = nlo <= nhi and holds(([z >= nhi + 1] if nhi < hi else []) + ([z <= nlo - 1] if nlo > lo else []))
+            ok = nlo <= nhi and (id(c) in local_ok or
+                                 holds(([z >= nhi + 1] if nhi < hi else []) + ([z <= nlo - 1] if nlo > lo else [])))
             tally["proved" if ok else "dropped"] += 1
             if log:
                 log(f"claim layer {li} range {j} (pre): {'proved' if ok else 'dropped'} at {time.time() - t0:.1f}s")
@@ -353,7 +387,7 @@ def symbolic_verify(prog: Program, net: Network, time_limit: float = 300.0, work
                         continue  # nothing new
                     if nlo > nhi:
                         raise ValueError("empty range")
-                    ok = holds(([e >= nhi + 1] if nhi < hi else []) + ([e <= nlo - 1] if nlo > lo else []))
+                    ok = id(c) in local_ok or holds(([e >= nhi + 1] if nhi < hi else []) + ([e <= nlo - 1] if nlo > lo else []))
                     if ok:
                         m.Add(e <= nhi)
                         m.Add(e >= nlo)
@@ -361,7 +395,7 @@ def symbolic_verify(prog: Program, net: Network, time_limit: float = 300.0, work
                 elif c["kind"] == "term":
                     e = sum(int(w) * nxt[int(j)][0] for j, w in c["coef"]) + int(c["const"])
                     want = term(key_from_json(c["term"]))
-                    ok = holds([e - want >= 1, want - e >= 1])
+                    ok = id(c) in local_ok or holds([e - want >= 1, want - e >= 1])
                     if ok:
                         m.Add(e == want)
                 elif c["kind"] == "bit":
@@ -376,7 +410,7 @@ def symbolic_verify(prog: Program, net: Network, time_limit: float = 300.0, work
                         want = partial(key, lo_, k, c["times"])
                     else:
                         want = bits_of(key, lo_)[k]
-                    ok = holds([e - want >= 1, want - e >= 1])
+                    ok = id(c) in local_ok or holds([e - want >= 1, want - e >= 1])
                     if ok:
                         m.Add(e == want)
                 else:
@@ -389,7 +423,9 @@ def symbolic_verify(prog: Program, net: Network, time_limit: float = 300.0, work
                     f"{'proved' if ok else 'dropped'} at {time.time() - t0:.1f}s")
 
     cur = units
+    cur_layer = [None]
     for li, layer in enumerate(net.layers):
+        cur_layer[0] = li
         nxt = []
         for j in range(layer.W.shape[0]):
             terms, lo, hi = [], int(layer.b[j]), int(layer.b[j])
@@ -406,7 +442,14 @@ def symbolic_verify(prog: Program, net: Network, time_limit: float = 300.0, work
                 lo, hi = pre_range(li, j, z, lo, hi)
             if terms and (hi > BOUND_LIMIT or lo < -BOUND_LIMIT):
                 lo, hi = tighten(z, lo, hi)
-            if not layer.relu or lo >= 0:
+            if layer.relu and lo >= 0 and len(terms) > 1:
+                # always on, but still its own variable: passing the expression on would let it grow layer by
+                # layer (long division's carried remainder: dozens of ~1e9 terms), and CP-SAT then misjudged
+                # objectives over it (INFEASIBLE on a feasible model)
+                hv = m.NewIntVar(lo, hi, "")
+                m.Add(hv == z)
+                nxt.append((hv, lo, hi))
+            elif not layer.relu or lo >= 0:
                 nxt.append((z, lo, hi))
             elif hi <= 0:
                 nxt.append((0, 0, 0))
@@ -454,12 +497,20 @@ def symbolic_verify(prog: Program, net: Network, time_limit: float = 300.0, work
                 break
             if st != cp_model.INFEASIBLE:
                 return SymReport("unknown", space, time.time() - t0, detail=solver.StatusName(st).lower())
+            if not confirm(sub, left):
+                return SymReport("unknown", space, time.time() - t0,
+                                 detail=f"CP-SAT found no input for output {ui}, but Z3 did not confirm it")
         if found:
             break
+    if found is None:
+        _check_not_vacuous(prog, m, var, workers)
     secs = time.time() - t0
     if found is None:
         lemmas = f"{tally['proved']} claims proved, {tally['dropped']} dropped" if sum(tally.values()) else ""
-        return SymReport("proved", space, secs, detail=lemmas)
+        z3n = crosscheck.STATS["confirmed"] - z3_before["confirmed"]
+        z3s = crosscheck.STATS["seconds"] - z3_before["seconds"]
+        check = f"every 'no input' confirmed by Z3 ({z3n}, {z3s:.1f}s)"
+        return SymReport("proved", space, secs, detail=f"{lemmas}; {check}" if lemmas else check)
 
     # read the counterexample back and confirm it concretely (never trust the model blindly)
     def value_of(v):
@@ -481,6 +532,47 @@ def symbolic_verify(prog: Program, net: Network, time_limit: float = 300.0, work
     if got == want:
         raise AssertionError("symbolic model disagrees with the interpreter - bug in symbolic.py")
     return SymReport("counterexample", space, secs, Counterexample(inputs, state, want, got))
+
+
+def _check_not_vacuous(prog: Program, m, var, workers: int, samples: int = 12) -> None:
+    """Every real input must be possible in the model.  If the model excluded inputs (a wrong bound, an
+    overflow, a bug), "no input makes the network differ" would be vacuously true for them.  So before a
+    proof is reported, the model must accept the all-low and all-high inputs and a few random ones."""
+    import random
+    from ortools.sat.python import cp_model
+    # first with no input pinned: CP-SAT 9.15 has called a model INFEASIBLE that it solves once a real
+    # input is pinned (presolve rules on coefficients near 1e10) - pinned samples alone would miss that
+    s = cp_model.CpSolver()
+    s.parameters.num_workers = workers
+    s.parameters.max_time_in_seconds = 60
+    st = s.Solve(m.clone())
+    if st not in (cp_model.FEASIBLE, cp_model.OPTIMAL):
+        raise AssertionError(f"could not confirm the symbolic model has any solution ({s.StatusName(st)}) - "
+                             "a proof on it would be vacuous")
+    rng = random.Random(0)
+    for i in range(samples):
+        sub = m.clone()
+        point = {}
+        for v in prog.inputs + prog.states:
+            t, h = v.type, var[v.name]
+            if isinstance(t, IntT):
+                point[v.name] = t.lo if i == 0 else t.hi if i == 1 else rng.randint(t.lo, t.hi)
+                sub.Add(h == point[v.name])
+            elif isinstance(t, BoolT):
+                point[v.name] = 0 if i == 0 else 1 if i == 1 else rng.randint(0, 1)
+                sub.Add(h == point[v.name])
+            else:
+                point[v.name] = t.values[0] if i == 0 else t.values[-1] if i == 1 else rng.choice(t.values)
+                sub.Add(h[point[v.name]] == 1)
+        s = cp_model.CpSolver()
+        s.parameters.num_workers = workers
+        s.parameters.max_time_in_seconds = 60
+        st = s.Solve(sub)
+        if st == cp_model.INFEASIBLE:
+            raise AssertionError(f"symbolic model excludes the real input {point} (would make the proof vacuous) - "
+                                 "bug in symbolic.py / cutpoint.py or in a bound it was given")
+        if st not in (cp_model.FEASIBLE, cp_model.OPTIMAL):
+            raise AssertionError(f"could not confirm the symbolic model accepts a real input ({s.StatusName(st)})")
 
 
 def _any_value(t):
