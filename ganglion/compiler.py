@@ -22,7 +22,7 @@ from __future__ import annotations
 import numpy as np
 
 from .ast import (And, BoolT, Cmp, EnumT, IntT, LinCmp, LinExpr, Not, Or, Program, Ref, fmt_lin, is_div, key_to_json,
-                  lin_range)
+                  lin_range, prod_split, term_range)
 from .codec import _labels, input_bounds, input_labels, output_labels
 from .network import Layer, Network
 
@@ -151,11 +151,12 @@ class Builder:
         """State that signal a equals the rules' term `key` (proved by the verifier before it is used)."""
         self.term_claims.append((_aff(a), {"kind": "term", "term": key_to_json(key)}))
 
-    def claim_bit(self, a, key, lo: int, k: int, times: str = None) -> None:
-        """State that signal a is bit k of (term `key` - lo), or that bit times variable `times`."""
+    def claim_bit(self, a, key, lo: int, k: int, times=None) -> None:
+        """State that signal a is bit k of (term `key` - lo), or that bit times term `times` (a variable, or
+        the product of the other factors in x*y*z)."""
         fields = {"kind": "bit", "term": key_to_json(key), "lo": lo, "k": k}
         if times is not None:
-            fields["times"] = times
+            fields["times"] = key_to_json(times)
         self.term_claims.append((_aff(a), fields))
 
     # -- bit operations (arguments must be 0/1-valued)
@@ -346,23 +347,24 @@ def _compile(prog: Program, binary_from, used: list, front=None, front_labels=No
         if is_div(name):
             return division(name)
         if isinstance(name, tuple):
-            return product(*name)
+            return product(name)
         return B.unit(pos[name if value is None else f"{name}={value}"])
 
-    def product(a, b) -> Aff:
+    def product(key) -> Aff:
         """x*y with y the variable of smaller range:  x*y = lo_y*x + sum_k [y >= k]*x  (k = lo_y+1..hi_y),
-        [y >= k]*x' = ReLU(x' - M*ReLU(k - y))  with x' = x - lo_x >= 0, M = hi_x - lo_x."""
-        if (a, b) in prods:
-            return prods[(a, b)]
-        ta, tb = types[a], types[b]
-        x, y = (a, b) if tb.hi - tb.lo <= ta.hi - ta.lo else (b, a)
-        tx, ty = types[x], types[y]
-        X, Y = B.unit(pos[x]), B.unit(pos[y])
+        [y >= k]*x' = ReLU(x' - M*ReLU(k - y))  with x' = x - lo_x >= 0, M = hi_x - lo_x.
+        For x*y*z, x is the product of the factors other than the narrowest (built first, the same way)."""
+        if key in prods:
+            return prods[key]
+        a, b = key[0], key[-1]  # for labels
+        x, y = prod_split(key, types)
+        tx, ty = IntT(*term_range(x, types)), types[y]
+        X, Y = var_unit(x), B.unit(pos[y])
         xs, M = X - tx.lo, tx.hi - tx.lo   # x' = x - lo_x in [0, M]
-        corners = [p * q for p in (tx.lo, tx.hi) for q in (ty.lo, ty.hi)]
+        corners = term_range(key, types)
         if binary_from is not None and ty.hi - ty.lo >= binary_from:
             # x*y = lo_y*x + sum_k 2^k [bit k of y - lo_y] * x
-            used.append((a, b))
+            used.append(key)
             out = X * ty.lo
             bits = peel(Y - ty.lo, ty.hi - ty.lo, [1 << k for k in range((ty.hi - ty.lo).bit_length())], f"{y}")
             for i, (c, bit) in enumerate(bits):
@@ -372,20 +374,20 @@ def _compile(prog: Program, binary_from, used: list, front=None, front_labels=No
                 out = out + part * c
                 if i + 1 < len(bits):  # running sum: one unit to carry instead of every partial product
                     out = B.squash(out, f"{a}*{b}:acc{c}", min_terms=2)
-            out = B.squash(out, f"{a}*{b}", min_terms=2, known=(min(corners), max(corners)))
-            B.claim(out, (a, b))
-            prods[(a, b)] = out
+            out = B.squash(out, f"{a}*{b}", min_terms=2, known=corners)
+            B.claim(out, key)
+            prods[key] = out
             return out
         if ty.hi - ty.lo > MAX_PRODUCT_RANGE:
-            raise CompileError(f"{a}*{b}: both ranges are wider than {MAX_PRODUCT_RANGE} values")
+            raise CompileError(f"{'*'.join(key)}: every factor's range is wider than {MAX_PRODUCT_RANGE} values")
         # x * [y >= k] = lo_x * [y >= k] + x' * [y >= k];  sum_k lo_x * [y >= k] = lo_x * (y - lo_y)
         out = X * ty.lo + (Y - ty.lo) * tx.lo
         for k in range(ty.lo + 1, ty.hi + 1):
             gate = B.relu(Y * -1 + k, f"{y}<{k}")          # 0 when y >= k, >= 1 otherwise
             out = out + B.relu(xs - gate * M, f"{x}*[{y}>={k}]")
         out = B.squash(out, f"{a}*{b}")
-        B.claim(out, (a, b))
-        prods[(a, b)] = out
+        B.claim(out, key)
+        prods[key] = out
         return out
 
     def division(key) -> Aff:

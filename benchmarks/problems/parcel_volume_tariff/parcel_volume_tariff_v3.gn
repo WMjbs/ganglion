@@ -1,4 +1,4 @@
-// NEEDS: length_cm * width_cm * height_cm (three variables in one product).
+// Written before x*y*z existed (2026-12-09: it does now, see parcel_volume_tariff_v4.gn).
 // The intake service supplies base_cm2 = length_cm * width_cm for sides 1..200 cm.
 // Both weight roundings and the surcharge are computed within this program.
 ganglion parcel_volume_tariff_v3

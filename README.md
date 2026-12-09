@@ -88,7 +88,7 @@ state  count    : int[0..20] = 0
 rule car_in && !car_out && count < capacity -> count = count + 1, gate = open, free = capacity - count - 1
 ```
 [examples/parking.gn](examples/parking.gn) 참고. 대입한 식이 선언 범위를 벗어나면 범위 끝으로 잘린다(포화).
-변수끼리 곱(`w*h`, `3*k*h`)과 상수 내림 나눗셈(`(a + 99) / 100`)도 쓸 수 있다(최적화 컴파일러는 아직 미지원, 망이 크다).
+변수끼리 곱(`w*h`, `3*k*h`, `l*w*h`)과 상수 내림 나눗셈(`(a + 99) / 100`)도 쓸 수 있다. 최적화 컴파일러는 이것들을 앞단 망으로 떼어 내 처리한다.
 자세한 규칙은 [docs/design.md §2.5](docs/design.md). 최적화 컴파일러도 산술을 다룬다(§3.6의 12, 주차장 33 → 12 뉴런).
 
 ## AI가 크기와 가중치를 직접 정한 결과 (백엔드 B)
@@ -164,6 +164,7 @@ Claude가 손 설계에서 찾은 요령(억제 뉴런, bool을 큰 가중치로
 
 ## 문서
 - [docs/research.md](docs/research.md) — 기존 연구 현황과 이 프로젝트가 노리는 빈자리
+- [docs/spec.md](docs/spec.md) — 명세: 규칙 언어, 망·보조정리 형식, 컴파일 한도, 검증 방법과 신뢰 기반
 - [docs/design.md](docs/design.md) — 전체 구조, 규칙 언어 초안, 가중치 생성 규칙, 검증 방법
 - [docs/theory.md](docs/theory.md) — 층 수·뉴런 수에 관한 기존 정리와, Ganglion이 직접 쓰는 하한 증명(꺾임 세기)
 

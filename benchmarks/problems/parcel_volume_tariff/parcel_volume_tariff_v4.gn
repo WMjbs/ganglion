@@ -1,0 +1,14 @@
+// v3 without the workaround: the three sides are multiplied in the program (x*y*z).
+ganglion parcel_volume_tariff_v4
+
+input length_cm : int[1..200]
+input width_cm : int[1..200]
+input height_cm : int[1..200]
+input measured_g : int[1..30000]
+input remote : bool
+output fee_won : int[0..1120600] = 0
+
+rule (length_cm*width_cm*height_cm + 4999) / 5000 >= (measured_g + 999) / 1000 && remote -> fee_won = 700*((length_cm*width_cm*height_cm + 4999) / 5000) + 600
+rule (length_cm*width_cm*height_cm + 4999) / 5000 >= (measured_g + 999) / 1000 -> fee_won = 700*((length_cm*width_cm*height_cm + 4999) / 5000)
+rule remote -> fee_won = 700*((measured_g + 999) / 1000) + 600
+else -> fee_won = 700*((measured_g + 999) / 1000)

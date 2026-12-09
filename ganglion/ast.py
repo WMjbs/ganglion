@@ -142,11 +142,30 @@ class LinExpr:
 Expr = Union[Ref, Cmp, LinCmp, Not, And, Or]
 
 
-# A term key is a variable name, a sorted pair (x, y) for the product x*y, or
-# ("/", terms, const, d) for floor((sum coef*key + const) / d) with d > 0.
+# A term key is a variable name, a sorted tuple of two or more names (x, y, ...) for the product x*y*...,
+# or ("/", terms, const, d) for floor((sum coef*key + const) / d) with d > 0.
 
 def is_div(key) -> bool:
     return isinstance(key, tuple) and len(key) == 4 and key[0] == "/"
+
+
+def is_prod(key) -> bool:
+    return isinstance(key, tuple) and not is_div(key)
+
+
+def prod_key(names) -> "str | tuple":
+    """The key of the product of these names: a name alone, or their sorted tuple."""
+    names = tuple(sorted(names))
+    return names[0] if len(names) == 1 else names
+
+
+def prod_split(key, types: dict) -> tuple:
+    """(x, y): y the factor name with the smallest range, x the product of the rest (a name or a product key).
+    Products are built as bits of y times x, so x*y*z is (bits of the narrowest) times (the product of the others)."""
+    y = min(reversed(key), key=lambda n: types[n].hi - types[n].lo)  # ties: the last name, as x*y always did
+    rest = list(key)
+    rest.remove(y)
+    return prod_key(rest), y
 
 
 def key_to_json(key):
@@ -155,7 +174,7 @@ def key_to_json(key):
         return key
     if is_div(key):
         return ["/", [[key_to_json(k), c] for k, c in key[1]], key[2], key[3]]
-    return ["*", key[0], key[1]]
+    return ["*", *key]
 
 
 def key_from_json(j):
@@ -163,8 +182,8 @@ def key_from_json(j):
         return j
     if j[0] == "/":
         return ("/", tuple((key_from_json(k), int(c)) for k, c in j[1]), int(j[2]), int(j[3]))
-    if j[0] == "*":
-        return (str(j[1]), str(j[2]))
+    if j[0] == "*" and len(j) >= 3:
+        return tuple(str(n) for n in j[1:])
     raise ValueError(f"bad term key {j!r}")
 
 
@@ -173,7 +192,10 @@ def term_value(key, env: dict) -> int:
         return env[key]
     if is_div(key):
         return lin_value(key[1], key[2], env) // key[3]
-    return env[key[0]] * env[key[1]]
+    out = 1
+    for n in key:
+        out *= env[n]
+    return out
 
 
 def term_range(key, types: dict) -> tuple:
@@ -182,12 +204,18 @@ def term_range(key, types: dict) -> tuple:
     if is_div(key):
         lo, hi = lin_range(key[1], key[2], types)
         return lo // key[3], hi // key[3]
-    a, b = types[key[0]], types[key[1]]
-    corners = [a.lo * b.lo, a.lo * b.hi, a.hi * b.lo, a.hi * b.hi]
-    if key[0] == key[1]:  # x*x >= 0, smallest at the value nearest 0
+    if len(key) == 2 and key[0] == key[1]:  # x*x >= 0, smallest at the value nearest 0
+        a = types[key[0]]
         z = 0 if a.lo <= 0 <= a.hi else min(abs(a.lo), abs(a.hi))
-        return z * z, max(corners)
-    return min(corners), max(corners)
+        return z * z, max(a.lo * a.lo, a.hi * a.hi)
+    # interval product, factor by factor: exact for distinct names (each corner is reached);
+    # a superset when a name repeats more than twice, which is still a true bound
+    lo = hi = 1
+    for n in key:
+        t = types[n]
+        corners = [lo * t.lo, lo * t.hi, hi * t.lo, hi * t.hi]
+        lo, hi = min(corners), max(corners)
+    return lo, hi
 
 
 def term_names(terms) -> set:
@@ -212,7 +240,7 @@ def term_sort_key(kv):
         return (0, k, "")
     if is_div(k):
         return (2, repr(k), "")
-    return (1, k[0], k[1])
+    return (1,) + tuple(k)
 
 
 def lin_value(terms, const: int, env: dict) -> int:
@@ -236,7 +264,7 @@ def lin_range(terms, const: int, types: dict) -> tuple:
 def fmt_lin(terms, const: int = 0) -> str:
     out = ""
     for n, c in terms:
-        n = n if isinstance(n, str) else (f"({fmt_lin(n[1], n[2])}) / {n[3]}" if is_div(n) else f"{n[0]}*{n[1]}")
+        n = n if isinstance(n, str) else (f"({fmt_lin(n[1], n[2])}) / {n[3]}" if is_div(n) else "*".join(n))
         sign = "-" if c < 0 else "+"
         mag = "" if abs(c) == 1 else f"{abs(c)}*"
         out += (("-" if c < 0 else "") if not out else f" {sign} ") + mag + n

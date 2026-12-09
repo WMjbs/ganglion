@@ -23,7 +23,7 @@ from __future__ import annotations
 
 import time
 
-from .ast import BoolT, IntT, is_div, key_from_json, term_range
+from .ast import BoolT, IntT, is_div, key_from_json, prod_split, term_range
 from .codec import input_labels
 
 Form = tuple  # (dict atom -> coef, const);  atom = ("in", label) | ("term", key) | ("bit", key, lo, k) | ("part", key, lo, k, x)
@@ -77,12 +77,10 @@ class _Spec:
             self.m.Add(d * v <= t)
             self.m.Add(t <= d * v + d - 1)
         else:
-            a, b = key
-            ta, tb = self.types[a], self.types[b]
-            x, y = (a, b) if tb.hi - tb.lo <= ta.hi - ta.lo else (b, a)
+            x, y = prod_split(key, self.types)  # x*y*z: y the narrowest factor, x the product of the others
             ty = self.types[y]
             n = len(self.bits(y, ty.lo))
-            self.m.Add(v == ty.lo * self.inp(x) + sum((1 << k) * self.part(y, ty.lo, k, x) for k in range(n)))
+            self.m.Add(v == ty.lo * self.term(x) + sum((1 << k) * self.part(y, ty.lo, k, x) for k in range(n)))
         return v
 
     def bits(self, key, lo):
@@ -129,9 +127,9 @@ class _Spec:
 
     def part(self, key, lo, k, x):
         if ("part", key, lo, k, x) not in self.cache:
-            b, tx = self.bit(key, lo, k), self.types[x]
-            z = self.m.NewIntVar(min(0, tx.lo), max(0, tx.hi), "")
-            self.m.Add(z == self.inp(x)).OnlyEnforceIf(b)
+            b, (xlo, xhi) = self.bit(key, lo, k), term_range(x, self.types)
+            z = self.m.NewIntVar(min(0, xlo), max(0, xhi), "")
+            self.m.Add(z == self.term(x)).OnlyEnforceIf(b)
             self.m.Add(z == 0).OnlyEnforceIf(b.Not())
             self.cache[("part", key, lo, k, x)] = z
         return self.cache[("part", key, lo, k, x)]
@@ -161,7 +159,7 @@ def _claim_form(c) -> Form:
         return {("term", key): 1}, 0
     lo, k = int(c["lo"]), int(c["k"])
     if "times" in c:
-        return {("part", key, lo, k, str(c["times"])): 1}, 0
+        return {("part", key, lo, k, key_from_json(c["times"])): 1}, 0
     return {("bit", key, lo, k): 1}, 0
 
 

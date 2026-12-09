@@ -102,8 +102,19 @@ class TestProducts(unittest.TestCase):
             self.assertTrue(rep.ok and rep.exhaustive, rep.summary())
         self.assertEqual(symbolic_verify(p, compile_program(p)).status, "proved")
 
+    def test_three_factors(self):
+        # x*y*z: built as (bits of the narrowest factor) times (the product of the others)
+        p = parse(HEAD + "rule a*b*n >= 7 -> o = 2*n*a*b - 1\nelse -> o = a*a*n")
+        self.assertEqual(p.rules[0].cond, LinCmp(((("a", "b", "n"), 1),), ">=", 7))
+        self.assertEqual(p.rules[1].assigns["o"], LinExpr(((("a", "a", "n"), 1),), 0))
+        for net in (compile_program(p), compile_best(p)):
+            rep = verify(p, net)
+            self.assertTrue(rep.ok and rep.exhaustive, rep.summary())
+        self.assertEqual(symbolic_verify(p, compile_program(p)).status, "proved")
+
     def test_errors(self):
-        for tail, msg in [("rule a*b*n >= 1 -> o = 1", "at most two variables"),
+        for tail, msg in [("rule a*(b + n) >= 1 -> o = 1", "only variables can be multiplied"),
+                          ("rule a*(b / 2) >= 1 -> o = 1", "only variables can be multiplied"),
                           ("rule a*g >= 1 -> o = 1", "int variables only")]:
             with self.subTest(tail=tail):
                 with self.assertRaises(GangError) as cm:
@@ -241,7 +252,8 @@ def random_program(rng):
 
 
 def random_term_program(rng):
-    """Products and floor divisions (also nested), with ranges wide enough for the bit-by-bit builds."""
+    """Products (of two or three variables) and floor divisions (also nested), with ranges wide enough for the
+    bit-by-bit builds."""
     lines, ints = ["ganglion ft"], []
     for i in range(rng.randint(2, 3)):
         lo = rng.randint(-6, 3)
@@ -255,11 +267,13 @@ def random_term_program(rng):
     lines.append(f"output o : int[{lo}..{lo + rng.randint(10, 60)}] = 0")
 
     def term():
-        a, b = rng.choice(ints), rng.choice(ints)
-        kind = rng.choice(["prod", "div", "divprod"])
+        a, b, c = rng.choice(ints), rng.choice(ints), rng.choice(ints)
+        kind = rng.choice(["prod", "div", "divprod", "prod3", "divprod3"])
         if kind == "prod":
             return f"{rng.choice([1, 2, -1])}*{a}*{b}"
-        inner = f"{a}*{b}" if kind == "divprod" else f"{rng.choice([1, 3, 7])}*{a}"
+        if kind == "prod3":
+            return f"{rng.choice([1, 2, -1])}*{a}*{b}*{c}"
+        inner = {"divprod": f"{a}*{b}", "divprod3": f"{a}*{b}*{c}"}.get(kind, f"{rng.choice([1, 3, 7])}*{a}")
         return f"({inner} + {rng.randint(0, 40)}) / {rng.choice([2, 3, 5, 11])}"
 
     def expr():
@@ -279,7 +293,7 @@ class TestTermsInOptimizer(unittest.TestCase):
     """Products and divisions in the optimizing compiler: lifted out as inputs, computed by a front network."""
 
     def test_random_term_programs_exact(self):
-        # 12 here (a few minutes); seeds 100..299 were run once by hand: 190 programs, 0 wrong networks
+        # 12 here (a few minutes); seeds 100..299 were run once by hand: 190 programs (158 with x*y*z), 0 wrong networks
         rng = random.Random(5)
         done = 0
         while done < 12:
@@ -527,7 +541,7 @@ class TestClaims(unittest.TestCase):
                         tv = term_value(key_from_json(c["term"]), env)
                         if c["kind"] == "bit":
                             tv = ((tv - c["lo"]) >> c["k"]) & 1
-                            tv *= env[c["times"]] if "times" in c else 1
+                            tv *= term_value(key_from_json(c["times"]), env) if "times" in c else 1
                         self.assertEqual(val, tv, c)
 
     def test_vacuous_model_is_refused(self):
@@ -631,7 +645,7 @@ class TestClaims(unittest.TestCase):
                         if a[0] == "term":
                             return term(a[1])
                         bit = ((term(a[1]) - a[2]) >> a[3]) & 1
-                        return bit * x[a[4]] if a[0] == "part" else bit
+                        return bit * term(a[4]) if a[0] == "part" else bit
 
                     def ev(f):
                         return sum(c * atom(a) for a, c in f[0].items()) + f[1]

@@ -14,10 +14,10 @@ Grammar (newlines are not significant):
     unary    := "!" unary | "(" expr ")" | lin CMP rhs | IDENT
     lin      := ("-" | "+")? term (("+" | "-") term)*
     term     := factor (("*" factor) | ("/" INT))*      factor := INT | IDENT | "(" lin ")"
-                (at most two names multiplied: x*y; "/" is floor division by a positive constant)
+                (names multiplied: x*y, x*y*z; "/" is floor division by a positive constant)
     value    := "true" | "false" | "-"? INT | IDENT
 
-Arithmetic is over int variables; a term may multiply two variables (x*y, 3*x*y).  A comparison between linear
+Arithmetic is over int variables; a term may multiply variables (x*y, 3*x*y*z).  A comparison between linear
 expressions is normalized to sum(coef * var) >= / == / != const; assigning an
 expression to an int target clamps the result to the target's declared range.
 """
@@ -29,7 +29,7 @@ from dataclasses import dataclass
 
 from .ast import (
     And, BoolT, Cmp, EnumT, GangError, IntT, LinCmp, LinExpr, Not, Or, Program, Ref, Rule, Var,
-    first_value, fmt_value, term_names, term_sort_key, value_ok,
+    first_value, fmt_value, is_div, prod_key, term_names, term_sort_key, value_ok,
 )
 
 _TOKEN_RE = re.compile(
@@ -271,7 +271,7 @@ class _Parser:
 
     def term(self):
         """factor (("*" factor) | ("/" INT))*  ->  ({key: coef}, const).
-        key: a name, a sorted pair of names (product x*y), or ("/", terms, const, d) = floor((terms + const) / d)."""
+        key: a name, a sorted tuple of names (product x*y*...), or ("/", terms, const, d) = floor((terms + const) / d)."""
         terms, const = self.factor()
         while self.at("*") or self.at("/"):
             op = self.next()
@@ -292,13 +292,15 @@ class _Parser:
             elif not terms:
                 terms, const = {k: c * const for k, c in o_terms.items()}, o_const * const
             elif (len(terms) == 1 and len(o_terms) == 1 and const == 0 and o_const == 0
-                  and all(isinstance(k, str) for k in list(terms) + list(o_terms))):
+                  and not any(is_div(k) for k in list(terms) + list(o_terms))):
                 (a, ca), = terms.items()
                 (b, cb), = o_terms.items()
-                terms = {tuple(sorted((a, b))): ca * cb}
+                names = (a,) if isinstance(a, str) else a
+                names += (b,) if isinstance(b, str) else b
+                terms = {prod_key(names): ca * cb}
             else:
-                raise GangError("at most two variables can be multiplied in one term "
-                                "(no products of sums or of divisions)", op.line)
+                raise GangError("only variables can be multiplied together (x*y, x*y*z; "
+                                "no products of sums or of divisions)", op.line)
         return {k: c for k, c in terms.items() if c}, const
 
 

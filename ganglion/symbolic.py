@@ -30,7 +30,7 @@ from typing import Optional
 import numpy as np
 
 from .ast import (And, BoolT, Cmp, EnumT, IntT, LinCmp, LinExpr, Not, Or, Program, Ref, domain_size, is_div,
-                  key_from_json, lin_range, term_range)
+                  key_from_json, lin_range, prod_split, term_range)
 from .codec import DecodeError, decode, encode, encode_value, input_labels, output_labels
 from .interp import step
 from .network import Network
@@ -118,14 +118,13 @@ def symbolic_verify(prog: Program, net: Network, time_limit: float = 300.0, work
             # x*y spelled out over the bits of the factor with the smaller range:
             #   y - lo_y = sum 2^k b_k,  x*y = lo_y*x + sum 2^k z_k,  z_k = b_k ? x : 0
             # (CP-SAT's own multiplication constraint stalls on ranges like 30000 x 10000)
-            a, b = key
-            ta, tb = types_[a], types_[b]
-            x, y = (a, b) if tb.hi - tb.lo <= ta.hi - ta.lo else (b, a)
-            tx, ty = types_[x], types_[y]
+            # x*y*z: y the narrowest factor, x the product of the others (a term itself)
+            x, y = prod_split(key, types_)
+            ty = types_[y]
             lo, hi = term_range(key, types_)
             p = m.NewIntVar(lo, hi, "")
             zs = [partial(y, ty.lo, k, x) for k in range(len(bits_of(y, ty.lo)))]
-            m.Add(p == ty.lo * var[x] + sum((1 << k) * z for k, z in enumerate(zs)))
+            m.Add(p == ty.lo * term(x) + sum((1 << k) * z for k, z in enumerate(zs)))
             prods[key] = p
         return prods[key]
 
@@ -143,11 +142,11 @@ def symbolic_verify(prog: Program, net: Network, time_limit: float = 300.0, work
         return bit_cache[(key, lo)]
 
     def partial(key, lo, k, x):
-        """bit k of (term(key) - lo), times variable x."""
+        """bit k of (term(key) - lo), times term x (a variable, or a product of variables)."""
         if (key, lo, k, x) not in bit_cache:
-            bk, tx = bits_of(key, lo)[k], types_[x]
-            z = m.NewIntVar(min(0, tx.lo), max(0, tx.hi), "")
-            m.Add(z == var[x]).OnlyEnforceIf(bk)
+            bk, (xlo, xhi) = bits_of(key, lo)[k], term_range(x, types_)
+            z = m.NewIntVar(min(0, xlo), max(0, xhi), "")
+            m.Add(z == term(x)).OnlyEnforceIf(bk)
             m.Add(z == 0).OnlyEnforceIf(bk.Not())
             bit_cache[(key, lo, k, x)] = z
         return bit_cache[(key, lo, k, x)]
@@ -405,9 +404,11 @@ def symbolic_verify(prog: Program, net: Network, time_limit: float = 300.0, work
                     if not 0 <= k < len(bits_of(key, lo_)):
                         want = 0
                     elif "times" in c:
-                        if not isinstance(types_.get(c["times"]), IntT):
-                            raise ValueError("times needs an int variable")
-                        want = partial(key, lo_, k, c["times"])
+                        times = key_from_json(c["times"])
+                        if is_div(times) or any(not isinstance(types_.get(n), IntT)
+                                                for n in ((times,) if isinstance(times, str) else times)):
+                            raise ValueError("times needs int variables (or their product)")
+                        want = partial(key, lo_, k, times)
                     else:
                         want = bits_of(key, lo_)[k]
                     ok = id(c) in local_ok or holds([e - want >= 1, want - e >= 1])
