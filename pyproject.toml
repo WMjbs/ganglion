@@ -9,6 +9,7 @@ dependencies = ["numpy>=1.24"]
 [project.optional-dependencies]
 shrink = ["ortools>=9.10"]  # exact size search (CP-SAT)
 symbolic = ["ortools>=9.10", "z3-solver>=4.12"]  # symbolic proofs: CP-SAT, every INFEASIBLE re-checked by Z3
+mcu = ["unicorn>=2.0", "capstone>=5.0", "pyelftools>=0.29"]  # emulated Cortex-M0+ timing (mcubench.py)
 
 [project.scripts]
 ganglion = "ganglion.cli:main"
