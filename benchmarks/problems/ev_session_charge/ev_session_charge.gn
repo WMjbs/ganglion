@@ -1,0 +1,13 @@
+// TASK6: three-factor product (power * minutes * price) into a rounding division, discount, cap.
+ganglion ev_session_charge
+
+input power_w : int[0..20000]
+input minutes : int[0..1440]
+input price_won_per_kwh : int[0..400]
+input member : bool
+output charge_won : int[0..100000] = 0
+output over_cap : bool = false
+
+rule (power_w*minutes*price_won_per_kwh + 30000) / 60000 > 100000 -> charge_won = 100000, over_cap = true
+rule member -> charge_won = (9*((power_w*minutes*price_won_per_kwh + 30000) / 60000)) / 10
+else -> charge_won = (power_w*minutes*price_won_per_kwh + 30000) / 60000

@@ -1,0 +1,16 @@
+// TASK6: three-factor product (volume) into a rounding-up division, then scaled.
+ganglion cold_storage_fee
+
+input length_cm : int[1..240]
+input width_cm : int[1..120]
+input height_cm : int[1..220]
+input weight_kg : int[0..2000]
+input frozen : bool
+output fee_won : int[0..12000] = 0
+output heavy_handling : bool = false
+
+// units = ceil(volume / 100000) = (length_cm*width_cm*height_cm + 99999) / 100000
+rule weight_kg > 1000 && frozen -> fee_won = (450*((length_cm*width_cm*height_cm + 99999) / 100000)) / 2 + 2000, heavy_handling = true
+rule weight_kg > 1000 -> fee_won = 150*((length_cm*width_cm*height_cm + 99999) / 100000) + 2000, heavy_handling = true
+rule frozen -> fee_won = (450*((length_cm*width_cm*height_cm + 99999) / 100000)) / 2
+else -> fee_won = 150*((length_cm*width_cm*height_cm + 99999) / 100000)

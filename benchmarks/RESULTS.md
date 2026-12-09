@@ -1535,3 +1535,131 @@ error: could not bound a hidden unit for the symbolic check (INFEASIBLE: )
 | invoice_late_interest | 1,510,000,151 | 오류 (INFEASIBLE) | 증명 32.6초, 주장 132개 | 258개, 9.4초 |
 | margin_collateral_v3 (기본 컴파일러) | 18,002,700,100,001 | 증명 202.0초 | 증명 75.3초, 주장 163개 | 300개, 11.6초 |
 | parcel_volume_tariff_v3 (기본 컴파일러) | 480,000,000,000 | 증명 11.3초 | 증명 20.8초, 주장 115개 | 197개, 7.0초 |
+
+## 6차: 기반 단계 마감 (TASK6)
+
+사용자 지시로 Codex 대신 **Claude가 직접** TASK6을 수행했다. 모든 명령은 CLI(`.venv/Scripts/python -m ganglion ...`)로 하나씩 차례로 실행했고, 시간은 명령 전체의 벽시계 초다.
+측정 기준은 코드 커밋 `b82bb23`이다(측정 중 `ganglion/` 변경 없음). 사용한 버전은 OR-Tools 9.15.6755와 Z3 5.5.0이다.
+첫 줄이 `// NEEDS:`이고 전체가 주석인 옛 파일 6개는 건너뛰었다: adaptive_retransmit, fleet_load_balance, live_balance_quota, parcel_volume_tariff, pin_attempt_lock, sample_staleness(각 원본 `.gn`).
+"주장 없는 망"은 경우의 수가 10⁶을 넘는 파일만 측정했다. `compile -o`로 쓴 JSON에서 `claims`를 지운 뒤 `verify --net`으로 검증했다.
+
+| 문제 | 경우의 수 | 기존(--plain) 뉴런 / 층 | 최적화 뉴런 / 층 | 검증 결과 | claims (proved / dropped) | Z3 확인 | 시간(compile --plain / compile / verify) | 주장 없는 망: 추측 / 결과 / 시간 |
+|---|---|---|---|---|---|---|---|---|
+| [`adaptive_retransmit_v2`](problems/adaptive_retransmit/adaptive_retransmit_v2.gn) | 3,229,640,118,282,240,000 | 37 / 4 | 20 / 2 | 증명 (기호적) 1.9초 | 1 / 0 | 41, 1.3초 | 0.2 / 2.8 / 4.8 | 20 / 증명 (1 / 0) / 2.5초 |
+| [`adaptive_retransmit_v2_small`](problems/adaptive_retransmit/adaptive_retransmit_v2_small.gn) | 296,904,960 | 37 / 4 | 20 / 2 | 증명 (기호적) 1.9초 | 1 / 0 | 41, 1.2초 | 0.2 / 2.8 / 4.7 | 20 / 증명 (1 / 0) / 2.5초 |
+| [`alarm_panel`](problems/alarm_panel/alarm_panel.gn) | 256 | 72 / 4 | 20 / 1 | 증명 (전수 256) | — | — | 0.2 / 0.7 / 0.8 | — (전수) |
+| [`arcade_combo`](problems/arcade_combo/arcade_combo.gn) | 882 | 26 / 5 | 12 / 2 | 증명 (전수 882) | — | — | 0.2 / 1.4 / 1.4 | — (전수) |
+| [`arena_shield`](problems/arena_shield/arena_shield.gn) | 2,535 | 31 / 4 | 16 / 2 | 증명 (전수 2,535) | — | — | 0.2 / 1.4 / 1.4 | — (전수) |
+| [`axle_load_ticket`](problems/axle_load_ticket/axle_load_ticket.gn) | 27,002,700,090,001 | 20 / 3 | 5 / 1 | 증명 (기호적) 0.6초 | — | 18, 0.3초 | 0.2 / 2.0 / 2.7 | 5 / 증명 (—) / 1.1초 |
+| [`badge_airlock`](problems/badge_airlock/badge_airlock.gn) | 1,024 | 22 / 3 | 5 / 1 | 증명 (전수 1,024) | — | — | 0.2 / 0.4 / 0.4 | — (전수) |
+| [`booklet_imposition`](problems/booklet_imposition/booklet_imposition.gn) | 384 | 46 / 11 | 32 / 9 | 증명 (전수 384) | — | — | 0.2 / 1.2 / 1.2 | — (전수) |
+| [`cold_chain_handoff`](problems/cold_chain_handoff/cold_chain_handoff.gn) | 173,166 | 54 / 4 | 18 / 2 | 증명 (전수 173,166) | — | — | 0.2 / 3.5 / 5.1 | — (전수) |
+| [`cold_chain_handoff_v3`](problems/cold_chain_handoff/cold_chain_handoff_v3.gn) | 10,389,960 | 141 / 8 | 87 / 5 | 증명 (기호적) 4.8초 | 2 / 0 | 40, 3.9초 | 0.2 / 20.7 / 25.6 | 93 / 증명 (9 / 0) / 7.7초 |
+| [`conveyor_interlock`](problems/conveyor_interlock/conveyor_interlock.gn) | 384 | 31 / 3 | 5 / 1 | 증명 (전수 384) | — | — | 0.2 / 0.4 / 0.4 | — (전수) |
+| [`credit_limit_policy`](problems/credit_limit_policy/credit_limit_policy.gn) | 98,717,400 | 47 / 4 | 15 / 2 | 증명 (기호적) 3.9초 | — | 80, 3.3초 | 0.2 / 5.6 / 9.8 | 15 / 증명 (—) / 4.6초 |
+| [`dock_dispatch`](problems/dock_dispatch/dock_dispatch.gn) | 2,351,712 | 59 / 5 | 19 / 2 | 증명 (기호적) 7.1초 | — | 140, 6.4초 | 0.2 / 4.0 / 11.0 | 19 / 증명 (—) / 7.7초 |
+| [`filter_backwash`](problems/filter_backwash/filter_backwash.gn) | 23,250 | 36 / 4 | 21 / 2 | 증명 (전수 23,250) | — | — | 0.2 / 1.6 / 1.9 | — (전수) |
+| [`fleet_load_balance_v2`](problems/fleet_load_balance/fleet_load_balance_v2.gn) | 9,766,406,265,625,000,000,000 | 17 / 3 | 7 / 2 | 증명 (기호적) 1.2초 | — | 36, 0.8초 | 0.2 / 6.5 / 7.5 | 7 / 증명 (—) / 1.8초 |
+| [`fleet_load_balance_v2_small`](problems/fleet_load_balance/fleet_load_balance_v2_small.gn) | 10,562,500 | 17 / 3 | 7 / 2 | 증명 (기호적) 1.3초 | — | 36, 0.9초 | 0.2 / 6.9 / 8.2 | 7 / 증명 (—) / 1.8초 |
+| [`invoice_late_interest`](problems/invoice_late_interest/invoice_late_interest.gn) | 1,510,000,151 | 129 / 32 | 123 / 31 | 증명 (기호적) 30.1초 | 132 / 0 | 258, 8.2초 | 0.2 / 1.4 / 31.5 | 161 / 증명 (144 / 0) / 32.6초 |
+| [`laundry_dose_pump`](problems/laundry_dose_pump/laundry_dose_pump.gn) | 1,460 | 69 / 15 | 58 / 13 | 증명 (전수 1,460) | — | — | 0.2 / 1.3 / 1.4 | — (전수) |
+| [`lift_regen`](problems/lift_regen/lift_regen.gn) | 24,002,800,100,001 | 36 / 4 | 9 / 2 | 증명 (기호적) 1.1초 | — | 30, 0.7초 | 0.2 / 2.1 / 3.1 | 9 / 증명 (—) / 1.5초 |
+| [`live_balance_quota_v2`](problems/live_balance_quota/live_balance_quota_v2.gn) | 2,000,002,000,000 | 26 / 4 | 9 / 2 | 증명 (기호적) 1.5초 | — | 24, 0.5초 | 0.2 / 1.3 / 2.8 | 9 / 증명 (—) / 2.0초 |
+| [`live_balance_quota_v2_small`](problems/live_balance_quota/live_balance_quota_v2_small.gn) | 20,200 | 26 / 4 | 9 / 2 | 증명 (전수 20,200) | — | — | 0.2 / 1.2 / 1.5 | — (전수) |
+| [`loyalty_redemption`](problems/loyalty_redemption/loyalty_redemption.gn) | 2,952 | 33 / 4 | 11 / 2 | 증명 (전수 2,952) | — | — | 0.2 / 1.2 / 1.3 | — (전수) |
+| [`margin_collateral`](problems/margin_collateral/margin_collateral.gn) | 1,800,090,001 | 8 / 2 | 4 / 1 | 증명 (기호적) 0.5초 | — | 12, 0.1초 | 0.2 / 1.9 / 2.5 | 4 / 증명 (—) / 1.0초 |
+| [`margin_collateral_v3`](problems/margin_collateral/margin_collateral_v3.gn) | 18,002,700,100,001 | 192 / 36 | 188 / 35 | 증명 (기호적) 71.6초 | 163 / 0 | 300, 10.3초 | 0.2 / 2.2 / 73.8 | 235 / 증명 (164 / 0) / 104.1초 |
+| [`margin_collateral_v3_small`](problems/margin_collateral/margin_collateral_v3_small.gn) | 220,132 | 39 / 10 | 35 / 9 | 증명 (전수 220,132) | — | — | 0.2 / 2.2 / 4.1 | — (전수) |
+| [`market_stall_rental`](problems/market_stall_rental/market_stall_rental.gn) | 420,012 | 29 / 4 | 29 / 4 | 증명 (전수 420,012) | — | — | 0.2 / 0.2 / 3.1 | — (전수) |
+| [`museum_guide`](problems/museum_guide/museum_guide.gn) | 96 | 35 / 3 | 9 / 1 | 증명 (전수 96) | — | — | 0.2 / 1.9 / 1.9 | — (전수) |
+| [`noise_dose_log`](problems/noise_dose_log/noise_dose_log.gn) | 153,720 | 23 / 3 | 12 / 2 | 증명 (전수 153,720) | — | — | 0.2 / 1.3 / 2.6 | — (전수) |
+| [`parcel_volume_tariff_v2`](problems/parcel_volume_tariff/parcel_volume_tariff_v2.gn) | 23,040,000,000,000,000 | 26 / 4 | 10 / 2 | 증명 (기호적) 0.6초 | — | 10, 0.2초 | 0.2 / 5.3 / 5.8 | 10 / 증명 (—) / 1.1초 |
+| [`parcel_volume_tariff_v2_small`](problems/parcel_volume_tariff/parcel_volume_tariff_v2_small.gn) | 972,000,000 | 26 / 4 | 9 / 2 | 증명 (기호적) 0.5초 | — | 10, 0.2초 | 0.2 / 5.2 / 5.7 | 9 / 증명 (—) / 1.0초 |
+| [`parcel_volume_tariff_v3`](problems/parcel_volume_tariff/parcel_volume_tariff_v3.gn) | 480,000,000,000 | 189 / 26 | 173 / 24 | 증명 (기호적) 18.0초 | 111 / 0 | 193, 5.6초 | 0.2 / 2.5 / 20.5 | 225 / 증명 (145 / 0) / 23.3초 |
+| [`parcel_volume_tariff_v3_small`](problems/parcel_volume_tariff/parcel_volume_tariff_v3_small.gn) | 60,000,000 | 89 / 12 | 76 / 6 | 증명 (기호적) 1.8초 | 3 / 0 | 16, 1.1초 | 0.2 / 2.4 / 4.2 | 87 / 증명 (16 / 0) / 4.7초 |
+| [`parcel_volume_tariff_v4`](problems/parcel_volume_tariff/parcel_volume_tariff_v4.gn) | 480,000,000,000 | 435 / 35 | 419 / 33 | 증명 (기호적) 31.3초 | 148 / 0 | 247, 9.8초 | 0.2 / 5.3 / 36.6 | 559 / 증명 (276 / 0) / 42.2초 |
+| [`pin_attempt_lock_enum`](problems/pin_attempt_lock/pin_attempt_lock_enum.gn) | 16 | 30 / 3 | 7 / 1 | 증명 (전수 16) | — | — | 0.2 / 0.4 / 0.4 | — (전수) |
+| [`pin_attempt_lock_v2`](problems/pin_attempt_lock/pin_attempt_lock_v2.gn) | 16 | 28 / 4 | 10 / 1 | 증명 (전수 16) | — | — | 0.2 / 1.3 / 1.3 | — (전수) |
+| [`purchase_approval`](problems/purchase_approval/purchase_approval.gn) | 24,024 | 14 / 2 | 9 / 1 | 증명 (전수 24,024) | — | — | 0.2 / 2.3 / 2.6 | — (전수) |
+| [`rail_encoder_bin`](problems/rail_encoder_bin/rail_encoder_bin.gn) | 2,501 | 37 / 6 | 27 / 4 | 증명 (전수 2,501) | — | — | 0.2 / 1.2 / 1.2 | — (전수) |
+| [`receive_credit`](problems/receive_credit/receive_credit.gn) | 4,913 | 32 / 3 | 17 / 2 | 증명 (전수 4,913) | — | — | 0.2 / 1.4 / 1.4 | — (전수) |
+| [`sample_staleness_enum`](problems/sample_staleness/sample_staleness_enum.gn) | 8 | 22 / 3 | 3 / 1 | 증명 (전수 8) | — | — | 0.2 / 0.2 / 0.2 | — (전수) |
+| [`sample_staleness_v2`](problems/sample_staleness/sample_staleness_v2.gn) | 8 | 14 / 3 | 4 / 1 | 증명 (전수 8) | — | — | 0.2 / 1.2 / 1.2 | — (전수) |
+| [`seed_tray_loading`](problems/seed_tray_loading/seed_tray_loading.gn) | 423,729 | 57 / 10 | 55 / 4 | 증명 (전수 423,729) | — | — | 0.2 / 1.4 / 4.9 | — (전수) |
+| [`serial_link_session`](problems/serial_link_session/serial_link_session.gn) | 192 | 45 / 3 | 13 / 1 | 증명 (전수 192) | — | — | 0.2 / 0.6 / 0.6 | — (전수) |
+| [`stage_lighting`](problems/stage_lighting/stage_lighting.gn) | 11,520 | 76 / 3 | 34 / 1 | 증명 (전수 11,520) | — | — | 0.2 / 13.2 / 13.2 | — (전수) |
+| [`stock_reservation`](problems/stock_reservation/stock_reservation.gn) | 44,100 | 101 / 5 | 39 / 2 | 증명 (전수 44,100) | — | — | 0.2 / 2.2 / 2.7 | — (전수) |
+| [`telemetry_bucket`](problems/telemetry_bucket/telemetry_bucket.gn) | 8,064 | 35 / 4 | 15 / 2 | 증명 (전수 8,064) | — | — | 0.2 / 1.5 / 1.6 | — (전수) |
+| [`textile_roll_invoice`](problems/textile_roll_invoice/textile_roll_invoice.gn) | 20,000,330,001 | 230 / 55 | 224 / 54 | 증명 (기호적) 61.3초 | 229 / 0 | 408, 15.9초 | 0.2 / 1.3 / 62.6 | 293 / 증명 (236 / 0) / 63.6초 |
+| [`tournament_queue`](problems/tournament_queue/tournament_queue.gn) | 27,648 | 75 / 5 | 20 / 1 | 증명 (전수 27,648) | — | — | 0.2 / 10.5 / 10.8 | — (전수) |
+| [`water_submeter_charge`](problems/water_submeter_charge/water_submeter_charge.gn) | 30,006,005,001 | 194 / 48 | 188 / 47 | 증명 (기호적) 46.8초 | 190 / 0 | 346, 12.2초 | 0.2 / 1.3 / 48.1 | 246 / 증명 (208 / 0) / 50.9초 |
+| [`cold_storage_fee`](problems/cold_storage_fee/cold_storage_fee.gn) | 25,356,672,000 | 535 / 41 | 445 / 42 | 증명 (기호적) 35.3초 | 163 / 0 | 279, 11.8초 | 0.2 / 7.7 / 42.9 | 592 / 증명 (287 / 0) / 47.5초 |
+| [`ev_session_charge`](problems/ev_session_charge/ev_session_charge.gn) | 23,114,795,682 | 571 / 64 | 518 / 65 | 증명 (기호적) 80.1초 | 283 / 0 | 494, 24.3초 | 0.2 / 2.7 / 82.8 | 717 / 증명 (422 / 0) / 90.0초 |
+
+**D 0건.** 아래 기준 중 어느 것에도 해당하는 것이 없었다.
+- 검증 실패
+- dropped ≠ 0
+- 예외/트레이스백
+- 300초 안의 `UNKNOWN`
+- 600초 초과
+- 시나리오 불일치
+
+- 50개 파일이 모두 두 컴파일러로 컴파일되었고, 기본 `verify`가 전부 증명했다.
+- 주장 없는 망 22개도 전부 증명되었다. 추측한 주장 중 버린 것은 0개다.
+- 가장 느린 검증 3개(`verify` 벽시계):
+  - `ev_session_charge` 82.8초
+  - `margin_collateral_v3` 73.8초
+  - `textile_roll_invoice` 62.6초
+- 주장 없는 망 중 가장 느린 것은 `margin_collateral_v3` 104.1초(추측 235개)다.
+- 5차보다 뉴런이 늘어난 문제:
+  - `textile_roll_invoice` 217 → 224
+  - `water_submeter_charge` 181 → 188
+
+  int64를 넘는 곱을 피하는 2층 모양 때문이다(5차 후속 조치 2). 다른 재측정 파일은 같거나 줄었다.
+- 시나리오:
+  - RESULTS.md에 기록된 `run` 명령 25개를 그대로 다시 돌렸다. 143스텝 모두 `network agrees`였다.
+  - 새로 만든 아래 시나리오 19스텝도 모두 일치했다. 망, 규칙, 그리고 인터프리터와 무관한 정수 계산이 같은 값을 냈다.
+
+<details>
+<summary>cold_storage_fee (새, 세 변수 곱 → 올림 나눗셈) · 6/6 일치</summary>
+
+| 입력 | 계산 | 결과 |
+|---|---|---|
+| 100×100×100, 500kg, 상온 | 1,000,000cm³ = 정확히 10단위 → 1,500 | `fee_won=1500, heavy_handling=false` |
+| 101×99×10, 0kg, 냉동 | 99,990cm³ → 올림 1단위 → 450/2 = 225 | `fee_won=225` |
+| 100×100×10, 0kg, 상온 | 정확히 100,000cm³ = 1단위 → 150 | `fee_won=150` |
+| 240×120×220, 2,000kg, 냉동 | 6,336,000 → 64단위 → 14,400 + 2,000 = 16,400 → 상한 | `fee_won=12000, heavy_handling=true` |
+| 1×1×1, 1,000kg, 상온 | 1단위, 1,000kg은 초과 아님 → 150 | `fee_won=150, heavy_handling=false` |
+| 200×100×50, 1,001kg, 상온 | 10단위 → 1,500 + 2,000 | `fee_won=3500, heavy_handling=true` |
+</details>
+
+<details>
+<summary>ev_session_charge (새, 세 변수 곱 → 반올림 나눗셈 → 할인) · 7/7 일치</summary>
+
+| 입력 (W, 분, 원/kWh, 회원) | 계산 | 결과 |
+|---|---|---|
+| 0, 1440, 400, 아님 | 0 | `charge_won=0` |
+| 1000, 60, 150, 회원 | 9,000,000/60,000 = 150 → 9·150/10 = 135 | `charge_won=135` |
+| 1000, 30, 1, 아님 | 30,000 → 반올림 1 | `charge_won=1` |
+| 131, 229, 1, 아님 | 29,999 → 반올림 0 | `charge_won=0` |
+| 20000, 750, 400, 회원 | 정확히 100,000(초과 아님) → 90,000 | `charge_won=90000, over_cap=false` |
+| 19947, 752, 400, 회원 | 6,000,057,600 → 100,001 → 상한 | `charge_won=100000, over_cap=true` |
+| 20000, 1440, 400, 아님 | 192,000 → 상한 | `charge_won=100000, over_cap=true` |
+</details>
+
+<details>
+<summary>parcel_volume_tariff_v4 (세 변수 곱 직접) · 6/6 일치</summary>
+
+| 입력 (가로, 세로, 높이, g, 도서산간) | 계산 | 결과 |
+|---|---|---|
+| 50, 20, 5, 1000, 아님 | 부피 5,000 → 1kg, 실측 1kg → 700 | `fee_won=700` |
+| 50, 20, 5, 1001, 예 | 부피 1kg < 실측 2kg → 1,400 + 600 | `fee_won=2000` |
+| 50, 20, 6, 1000, 아님 | 6,000 → 2kg → 1,400 | `fee_won=1400` |
+| 1, 1, 1, 1, 아님 | 1kg → 700 | `fee_won=700` |
+| 200, 200, 200, 30000, 예 | 8,000,000 → 1,600kg → 1,120,600 | `fee_won=1120600` |
+| 100, 50, 1, 999, 예 | 부피 1kg = 실측 1kg → 700 + 600 | `fee_won=1300` |
+</details>
+
+### 6차 후속 조치 (사람 + Claude)
+- §6.2 완료 기준 5개를 모두 충족했다. 기반 단계(일반화·규칙화·표준화)를 마감한다.
+- 주의: 이번 재측정은 같은 사람(Claude)이 만든 코드를 Claude가 측정한 것이다. 1~5차처럼 독립적인 측정은 아니다. 대신 판정은 사람이 읽는 출력 줄과 손계산으로만 했다.
