@@ -239,6 +239,86 @@ def random_program(rng):
     return "\n".join(lines)
 
 
+
+def random_term_program(rng):
+    """Products and floor divisions (also nested), with ranges wide enough for the bit-by-bit builds."""
+    lines, ints = ["ganglion ft"], []
+    for i in range(rng.randint(2, 3)):
+        lo = rng.randint(-6, 3)
+        lines.append(f"input x{i} : int[{lo}..{lo + rng.randint(3, 20)}]")
+        ints.append(f"x{i}")
+    lines.append("input g : bool")
+    if rng.random() < 0.4:
+        lines.append(f"state s : int[0..{rng.randint(3, 9)}] = 0")
+        ints.append("s")
+    lo = rng.randint(-20, 0)
+    lines.append(f"output o : int[{lo}..{lo + rng.randint(10, 60)}] = 0")
+
+    def term():
+        a, b = rng.choice(ints), rng.choice(ints)
+        kind = rng.choice(["prod", "div", "divprod"])
+        if kind == "prod":
+            return f"{rng.choice([1, 2, -1])}*{a}*{b}"
+        inner = f"{a}*{b}" if kind == "divprod" else f"{rng.choice([1, 3, 7])}*{a}"
+        return f"({inner} + {rng.randint(0, 40)}) / {rng.choice([2, 3, 5, 11])}"
+
+    def expr():
+        return " + ".join([term()] + [rng.choice(ints)] * rng.randint(0, 1) + [str(rng.randint(-3, 3))]).replace("+ -", "- ")
+
+    for _ in range(rng.randint(1, 2)):
+        cond = f"{expr()} {rng.choice(['<', '>=', '>', '!='])} {rng.choice(ints)}"
+        if rng.random() < 0.3:
+            cond += " && g"
+        extra = ", s = s + 1" if "s" in ints and rng.random() < 0.5 else ""
+        lines.append(f"rule {cond} -> o = {expr()}{extra}")
+    lines.append(f"else -> o = {expr()}")
+    return "\n".join(lines)
+
+
+class TestTermsInOptimizer(unittest.TestCase):
+    """Products and divisions in the optimizing compiler: lifted out as inputs, computed by a front network."""
+
+    def test_random_term_programs_exact(self):
+        # 12 here (a few minutes); seeds 100..299 were run once by hand: 190 programs, 0 wrong networks
+        rng = random.Random(5)
+        done = 0
+        while done < 12:
+            src = random_term_program(rng)
+            try:
+                p = parse(src)
+            except GangError:
+                continue
+            for net in (compile_program(p), compile_optimized(p)):
+                rep = verify(p, net)
+                self.assertTrue(rep.ok and rep.exhaustive, src + "\n" + rep.summary())
+            done += 1
+
+    def test_lift_and_compose(self):
+        from ganglion.optimize import lift_terms
+        p = parse_file(os.path.join(EXAMPLES, "..", "benchmarks", "problems", "margin_collateral",
+                                    "margin_collateral_v3_small.gn"))
+        inner, keys = lift_terms(p)
+        self.assertEqual(len(keys), 1)                       # the one rounding division (product inside)
+        self.assertEqual([v.name for v in inner.inputs][-1], "_t0")
+        plain, opt = compile_program(p), compile_optimized(p)
+        self.assertLess(opt.neuron_count(), plain.neuron_count())
+        rep = verify(p, opt)
+        self.assertTrue(rep.ok and rep.exhaustive, rep.summary())
+
+    def test_benchmark_sizes(self):
+        # regression guard (2026-12-09): before the front network the optimizer refused these
+        root = os.path.join(EXAMPLES, "..", "benchmarks", "problems")
+        for f, most in (("booklet_imposition/booklet_imposition.gn", 32),
+                        ("laundry_dose_pump/laundry_dose_pump.gn", 58),
+                        ("rail_encoder_bin/rail_encoder_bin.gn", 27),
+                        ("margin_collateral/margin_collateral_v3_small.gn", 35)):
+            with self.subTest(f=f):
+                p = parse_file(os.path.join(root, f))
+                net = compile_best(p)
+                self.assertTrue(verify(p, net).ok)
+                self.assertLessEqual(net.neuron_count(), most)
+
+
 class TestCompile(unittest.TestCase):
     def test_parking_exact(self):
         p = parse_file(os.path.join(EXAMPLES, "parking.gn"))
@@ -358,10 +438,25 @@ class TestClaims(unittest.TestCase):
                 c["hi"] = c["lo"]        # far too tight: false
             elif c["kind"] == "bit":
                 c["k"] += 1              # the wrong bit: false (or out of range)
-        net.set_claims(bad + [{"kind": "nonsense"}, {"kind": "term", "layer": 0, "coef": [[999, 1]]}])
+        # each wrong claim comes first, right next to the true one it corrupts: it must be dropped, and the
+        # proof (which needs the true claims; without any it does not finish in minutes) must still go through
+        mixed = [c for pair in zip(bad, net.valid_claims()) for c in pair]
+        net.set_claims(mixed + [{"kind": "nonsense"}, {"kind": "term", "layer": 0, "coef": [[999, 1]]}])
         rep = symbolic_verify(p, net)
-        self.assertEqual(rep.status, "proved")
-        self.assertNotIn(" 0 dropped", rep.detail)
+        self.assertEqual(rep.status, "proved", rep.summary())
+        dropped = int(rep.detail.split(", ")[1].split()[0])
+        self.assertGreaterEqual(dropped, len(bad) // 2)
+
+    def test_all_claims_wrong_is_never_a_false_verdict(self):
+        import copy
+        p = parse(self.SRC)
+        net = compile_program(p)
+        bad = copy.deepcopy(net.valid_claims())
+        for c in bad:
+            if c["kind"] in ("term", "bit"):
+                c["const"] += 1
+        net.set_claims(bad)
+        self.assertIn(symbolic_verify(p, net, time_limit=20).status, ("proved", "unknown"))
 
     def test_claims_do_not_hide_a_wrong_network(self):
         p = parse(self.SRC)

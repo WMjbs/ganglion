@@ -23,7 +23,7 @@ import numpy as np
 
 from .ast import (And, BoolT, Cmp, EnumT, IntT, LinCmp, LinExpr, Not, Or, Program, Ref, fmt_lin, is_div, key_to_json,
                   lin_range)
-from .codec import input_bounds, input_labels, output_labels
+from .codec import _labels, input_bounds, input_labels, output_labels
 from .network import Layer, Network
 
 
@@ -198,7 +198,7 @@ class Builder:
         lo, hi = self.bounds(v)
         if lo == hi:
             return bit * lo
-        return bit * lo + self.relu(v - lo - (1 - bit) * (hi - lo), label)
+        return bit * lo + self.relu(v - lo - (1 - bit) * (hi - lo), label, known=(0, hi - lo))
 
     def squash(self, a, label="sum", min_terms: int = 3, known: tuple = None) -> Aff:
         """An integer signal built from many neurons, as ONE neuron ReLU(a - lo) + lo (one level up),
@@ -316,7 +316,24 @@ def compile_program(prog: Program) -> Network:
     return net
 
 
-def _compile(prog: Program, binary_from, used: list) -> Network:
+def front_network(prog: Program, keys: list, out_labels: list) -> Network:
+    """A network that passes every input/state unit through and appends the value of each term key
+    (products, divisions): outputs = inputs, then terms, then states, in the order the optimizer's
+    rewritten program expects.  Built both ways (bit-by-bit / step-by-step) when possible; smaller wins."""
+    best = None
+    for binary_from in (BINARY_FROM, None):
+        try:
+            net = _compile(prog, binary_from, [], front=keys, front_labels=out_labels)
+        except CompileError:
+            continue
+        if best is None or net.neuron_count() < best.neuron_count():
+            best = net
+    if best is None:
+        raise CompileError("front network: terms too large")
+    return best
+
+
+def _compile(prog: Program, binary_from, used: list, front=None, front_labels=None) -> Network:
     labels = input_labels(prog)
     B = Builder(labels, input_bounds(prog))
     pos = {lab: i for i, lab in enumerate(labels)}
@@ -346,13 +363,15 @@ def _compile(prog: Program, binary_from, used: list) -> Network:
             # x*y = lo_y*x + sum_k 2^k [bit k of y - lo_y] * x
             used.append((a, b))
             out = X * ty.lo
-            for c, bit in peel(Y - ty.lo, ty.hi - ty.lo, [1 << k for k in range((ty.hi - ty.lo).bit_length())],
-                               f"{y}"):
+            bits = peel(Y - ty.lo, ty.hi - ty.lo, [1 << k for k in range((ty.hi - ty.lo).bit_length())], f"{y}")
+            for i, (c, bit) in enumerate(bits):
                 B.claim_bit(bit, y, ty.lo, c.bit_length() - 1)
                 part = B.MULBIT(bit, X, f"{x}*{y}:bit{c}")
                 B.claim_bit(part, y, ty.lo, c.bit_length() - 1, times=x)
                 out = out + part * c
-            out = B.squash(out, f"{a}*{b}", known=(min(corners), max(corners)))
+                if i + 1 < len(bits):  # running sum: one unit to carry instead of every partial product
+                    out = B.squash(out, f"{a}*{b}:acc{c}", min_terms=2)
+            out = B.squash(out, f"{a}*{b}", min_terms=2, known=(min(corners), max(corners)))
             B.claim(out, (a, b))
             prods[(a, b)] = out
             return out
@@ -398,27 +417,31 @@ def _compile(prog: Program, binary_from, used: list) -> Network:
         q0 = lo // d
         R = hi - q0 * d
         out = Aff(c=q0)
-        for c, bit in peel(t - q0 * d, R, [(1 << k) * d for k in range((R // d).bit_length())], f"/{d}"):
+        bits = peel(t - q0 * d, R, [(1 << k) * d for k in range((R // d).bit_length())], f"/{d}")
+        for i, (c, bit) in enumerate(bits):
             B.claim_bit(bit, key, q0, (c // d).bit_length() - 1)
             out = out + bit * (c // d)
+            if i + 1 < len(bits):
+                out = B.squash(out, f"/{d}:acc{c}", min_terms=2)
         return out
 
     def peel(r, R, weights, label) -> list:
         """Greedy bits of r in [0, R] against weights (each at least twice the one below, largest first):
-        b = [r >= c],  r -= c*b.  Bits are ReLU(1 - ReLU(c - r)), which interval arithmetic sees as exactly
-        [0, 1], so the remainder stays in [0, R] for any checker (GE's two-step difference looks like [-R, R]
-        and blew the bounds up by a factor c per bit).  The remainder's true range is also told to the builder."""
-        r = B.squash(r, f"{label}:r", min_terms=2, known=(0, R))
+        b = [r >= c],  r -= c*b.  One layer per bit (see below).  Interval arithmetic sees a - b as [-R, R]
+        and would blow the remainder's bounds up by a factor c per bit, so each carried remainder gets its
+        true range [0, R] (`known`, claimed for the verifier).  (Also claiming each carried remainder as
+        a linear form over the rules' bits was tried: the ~1e9 coefficients made CP-SAT slower, not faster.)"""
         out = []
-        weights = sorted(weights, reverse=True)
+        weights = [c for c in sorted(weights, reverse=True) if c <= R]
         for i, c in enumerate(weights):
-            if c > R:
-                continue
-            bit = B.relu(1 - B.relu(c - r, f"{label}:bit{c}:gap"), f"{label}:bit{c}")
-            out.append((c, bit))
-            R = max(min(R, c - 1), R - c)
+            # one layer per bit:  a = ReLU(r - c + 1), b = ReLU(r - c), bit = a - b,  and r itself carried
+            # alongside, so the next remainder r - c*a + c*b is affine in this layer
+            a = B.relu(r - (c - 1), f"{label}:ge{c}:a", known=(0, R - c + 1))
+            b = B.relu(r - c, f"{label}:ge{c}:b", known=(0, R - c))
+            out.append((c, a - b))
             if i + 1 < len(weights):
-                r = B.squash(r - bit * c, f"{label}:r{c}", min_terms=2, known=(0, R))
+                r = B.relu(r, f"{label}:r{c}", known=(0, R)) - a * c + b * c
+            R = max(min(R, c - 1), R - c)
         return out
 
     def bit(e) -> Aff:
@@ -463,6 +486,12 @@ def _compile(prog: Program, binary_from, used: list) -> Network:
         if isinstance(e, Or):
             return B.OR([bit(x) for x in e.items])
         raise AssertionError(e)
+
+    if front is not None:
+        n_in = sum(len(_labels(v.name, v.type)) for v in prog.inputs)
+        units = [B.unit(i) for i in range(len(labels))]
+        outs = units[:n_in] + [var_unit(k) for k in front] + units[n_in:]
+        return B.finalize(outs, labels, front_labels)
 
     # first matching rule wins
     fires, earlier = [], Aff()

@@ -24,6 +24,8 @@
 >   Wide products and divisions are built bit by bit; the compiler attaches lemmas (bits, partial products, quotient)
 >   that the verifier proves one at a time before using them (cut points), so a 1.8×10^13-case problem with a
 >   3×10^8-range product feeding a rounding division is proved in ~8 s instead of timing out.
+>   With proofs no longer tied to interval-friendly shapes, the circuits use one layer per bit, and the optimizing
+>   compiler lifts products/divisions into a front network: that problem went from 989 to 188 neurons (still proved).
 >
 > | example | plain compiler | optimizing compiler | Claude's hand design |
 > |---|---|---|---|
@@ -153,6 +155,8 @@ Claude가 손 설계에서 찾은 요령(억제 뉴런, bool을 큰 가중치로
   [examples/irrigation_fine.gn](examples/irrigation_fine.gn)(약 4.1억 가지): AI 망 13개 0.1초, 컴파일러 망 39개 30초에 증명. 자세한 내용은 [docs/design.md §5.1](docs/design.md).
   큰 곱·나눗셈은 컴파일러가 붙인 **보조정리**(비트, 부분곱, 몫 등)를 검증기가 하나씩 먼저 증명하고 쌓아서 푼다. 증명 못 한 보조정리는 버리므로 결과의 엄밀성은 그대로다.
   예: 증거금 전체 범위판(1.8·10¹³가지, 989뉴런) 900초에도 답 없음 → 8초에 증명 ([docs/design.md §5.2](docs/design.md)).
+  이 증명 방식 덕분에 곱·나눗셈 회로를 더 작은 모양(비트당 1층)으로 바꿀 수 있었고, 최적화 컴파일러도 곱·나눗셈을 앞단 망으로 떼어 내 처리한다:
+  같은 문제 989 → **188뉴런**(증명 30~70초), 배송 요금 전체 범위판 644 → 173.
 - AI용 기계 판독 피드백: `python -m ganglion verify FILE.gn --net NET.json --json`
 
 ## 문서

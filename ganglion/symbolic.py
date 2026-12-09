@@ -300,13 +300,50 @@ def symbolic_verify(prog: Program, net: Network, time_limit: float = 300.0, work
             sub.Add(v)
             s = cp_model.CpSolver()
             s.parameters.num_workers = workers
-            s.parameters.max_time_in_seconds = min(left, max(5.0, time_limit / 20))
+            s.parameters.max_time_in_seconds = min(left, max(5.0, time_limit / 10))
+            s.parameters.linearization_level = 2
             if s.Solve(sub) != cp_model.INFEASIBLE:
                 return False
         return True
 
+    def pre_range(li, j, z, lo, hi):
+        """A range claim on ReLU unit (li, j) checked on its input z *before* the unit gets a variable:
+        post in [clo, chi] means z <= chi, and z >= clo when clo > 0.  Interval arithmetic sees
+        r - c*a + c*b (a - b a bit, c ~ 1e9) as ~1e18 wide; a variable with that domain overflows
+        CP-SAT's int64 checks one layer later, so the proven bound must come first."""
+        if isinstance(z, int):
+            return lo, hi
+        for c in range_at.get((li, j), []):
+            done.add(id(c))
+            try:
+                clo, chi = int(c["lo"]), int(c["hi"])
+            except (KeyError, TypeError, ValueError):
+                tally["dropped"] += 1
+                continue
+            nlo = max(lo, clo if clo > 0 else lo)
+            nhi = min(hi, chi)
+            if (nlo, nhi) == (lo, hi):
+                continue
+            ok = nlo <= nhi and holds(([z >= nhi + 1] if nhi < hi else []) + ([z <= nlo - 1] if nlo > lo else []))
+            tally["proved" if ok else "dropped"] += 1
+            if log:
+                log(f"claim layer {li} range {j} (pre): {'proved' if ok else 'dropped'} at {time.time() - t0:.1f}s")
+            if ok:
+                m.Add(z <= nhi)
+                m.Add(z >= nlo)
+                lo, hi = nlo, nhi
+        return lo, hi
+
+    range_at, done = {}, set()
+    for li_, cs in claims.items():
+        for c in cs:
+            if c.get("kind") == "range" and isinstance(c.get("unit"), int):
+                range_at.setdefault((li_, c["unit"]), []).append(c)
+
     def use_claims(li, nxt):
         for c in claims.get(li, []):
+            if id(c) in done:
+                continue
             try:
                 if c["kind"] == "range":
                     j = int(c["unit"])
@@ -365,6 +402,8 @@ def symbolic_verify(prog: Program, net: Network, time_limit: float = 300.0, work
                 lo += min(w * l, w * h)
                 hi += max(w * l, w * h)
             z = sum(terms) + int(layer.b[j]) if terms else int(layer.b[j])
+            if layer.relu and terms:
+                lo, hi = pre_range(li, j, z, lo, hi)
             if terms and (hi > BOUND_LIMIT or lo < -BOUND_LIMIT):
                 lo, hi = tighten(z, lo, hi)
             if not layer.relu or lo >= 0:

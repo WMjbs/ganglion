@@ -22,7 +22,8 @@ Pipeline
   threshold, a one-layer form with two neurons per threshold cube is built too (the smaller wins).
   Arithmetic: linear conditions are literals [sum a x >= c] like thresholds; an assigned expression
   (or a kept int state) adds product neurons  cube * clamp(v) = B*cube + ReLU(v - B - (M-B)*S) - ...
-  next to the cube neurons (see `products`).
+  next to the cube neurons (see `products`).  Products x*y and divisions floor(t/d) are lifted out as fresh
+  inputs and computed by a front network from the plain compiler (see `lift_terms`).
 
 Every network produced here must still pass `verify`; nothing in this file is trusted on its own.
 """
@@ -1370,7 +1371,7 @@ def compile_optimized(prog: Program, keep: int = 6, global_time: float = 0.0,
     import time
     global _SALT
     if _uses_products(prog):
-        raise CompileError("optimizer: products of variables (x*y) are handled by the plain compiler")
+        return _compile_with_front(prog, keep, global_time, orders, order_budget)
     best = None
     for salt in range(orders):
         _SALT = salt
@@ -1386,6 +1387,106 @@ def compile_optimized(prog: Program, keep: int = 6, global_time: float = 0.0,
         if spent > order_budget:
             break
     return best[1]
+
+
+# ---------------------------------------------------------------- products and divisions
+# The rewriting algebra works on literals over inputs and builds one or two hidden layers; a product or a
+# division needs a deep exact circuit (bit-by-bit product, long division).  So each such term is lifted out:
+#   1. every top-level term (x*y, floor(t/d)) in the rules becomes a fresh int input _t<i> with the term's
+#      range; the rewritten program has no products and goes through the optimizer as usual;
+#   2. the plain compiler builds a front network: inputs -> (inputs, terms, states);
+#   3. front and optimized network are joined by multiplying the front's linear output layer into the
+#      optimizer's first layer, and relays nobody reads are removed.
+# Exact because the optimized network is exact for *every* value of _t<i>, in particular the true one.
+# The front's claims (bits, partial products, quotient) stay valid: its hidden layers are unchanged.
+
+def lift_terms(prog: Program):
+    """(rewritten program, term keys) with every top-level product/division replaced by an input."""
+    from .ast import Var, term_range, term_sort_key
+    types = {v.name: v.type for v in prog.inputs + prog.states}
+    keys, names = [], {}
+    taken = {v.name for v in prog.inputs + prog.states + prog.outputs}
+
+    def name_of(k):
+        if isinstance(k, str):
+            return k
+        if k not in names:
+            i = len(keys)
+            while f"_t{i}" in taken:
+                i += 1
+            names[k] = f"_t{i}"
+            taken.add(names[k])
+            keys.append(k)
+        return names[k]
+
+    def terms_of(terms):
+        return tuple(sorted(((name_of(k), c) for k, c in terms), key=term_sort_key))
+
+    def cond(e):
+        if isinstance(e, LinCmp):
+            terms = terms_of(e.terms)
+            if len(terms) == 1:  # as the parser would have written it: a plain comparison
+                (n, c), = terms
+                if e.op == ">=" and c < 0:
+                    return Cmp(n, "<=", -e.const)
+                return Cmp(n, e.op, e.const * c)
+            return LinCmp(terms, e.op, e.const)
+        if isinstance(e, Not):
+            return Not(cond(e.expr))
+        if isinstance(e, (And, Or)):
+            return type(e)(tuple(cond(x) for x in e.items))
+        return e
+
+    from .ast import Rule
+    rules = []
+    for r in prog.rules:
+        assigns = {n: (LinExpr(terms_of(x.terms), x.const) if isinstance(x, LinExpr) else x)
+                   for n, x in r.assigns.items()}
+        rules.append(Rule(None if r.cond is None else cond(r.cond), assigns, r.line))
+    fresh = [Var("input", names[k], IntT(*term_range(k, types)), None, 0) for k in keys]
+    return Program(prog.name, list(prog.inputs) + fresh, list(prog.states), list(prog.outputs), rules), keys
+
+
+def compose(front: Network, net: Network) -> Network:
+    """net(front(x)): the front's linear last layer is multiplied into net's first layer."""
+    F, N0 = front.layers[-1], net.layers[0]
+    merged = Layer(N0.W @ F.W, N0.W @ F.b + N0.b, N0.relu)
+    out = Network(front.input_labels, net.output_labels, front.layers[:-1] + [merged] + net.layers[1:])
+    out.set_claims([c for c in front.valid_claims() if c.get("layer", -1) < len(front.layers) - 1])
+    return drop_dead(out)
+
+
+def drop_dead(net: Network) -> Network:
+    """Remove hidden units that no later layer reads (back to front); claims are renumbered or dropped."""
+    import copy
+    net = copy.deepcopy(net)
+    claims = net.valid_claims()
+    for l in range(len(net.layers) - 2, -1, -1):
+        L, N = net.layers[l], net.layers[l + 1]
+        keep = [j for j in range(L.W.shape[0]) if np.any(N.W[:, j])]
+        if len(keep) == L.W.shape[0]:
+            continue
+        new = {j: i for i, j in enumerate(keep)}
+        L.W, L.b, N.W = L.W[keep], L.b[keep], N.W[:, keep]
+        out = []
+        for c in claims:
+            if c.get("layer") != l:
+                out.append(c)
+            elif c.get("kind") == "range" and c["unit"] in new:
+                out.append({**c, "unit": new[c["unit"]]})
+            elif "coef" in c and all(j in new for j, w in c["coef"] if w):
+                out.append({**c, "coef": [[new[j], w] for j, w in c["coef"] if w]})
+        claims = out
+    net.set_claims(claims)
+    return net
+
+
+def _compile_with_front(prog: Program, keep, global_time, orders, order_budget) -> Network:
+    from .compiler import front_network
+    inner, keys = lift_terms(prog)
+    net = compile_optimized(inner, keep, global_time, orders, order_budget)
+    front = front_network(prog, keys, input_labels(inner))
+    return compose(front, net)
 
 
 def _compile_once(prog: Program, keep: int = 6, global_time: float = 0.0) -> Network:
