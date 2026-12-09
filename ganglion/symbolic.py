@@ -69,9 +69,35 @@ BOUND_LIMIT = 1 << 40  # hidden-unit interval bounds past this are re-derived by
 KEEP_LIMIT = 1 << 60  # ... and kept as they are when no smaller bound holds, up to this
 
 
+class _GiveUp(Exception):
+    """No answer in this run (time, or a hidden unit no solver bound fits): the result is "unknown"."""
+
+
 def symbolic_verify(prog: Program, net: Network, time_limit: float = 300.0, workers: int = 8,
-                    log=None) -> SymReport:
-    """`log`: optional callable(str) for progress (claims, sub-questions)."""
+                    log=None, infer: bool = True) -> SymReport:
+    """`log`: optional callable(str) for progress (claims, sub-questions).
+    `infer`: a network without valid claims (hand-made, shrunk) gets claims guessed from samples
+    (infer.py); like every claim they are proved before use, and dropped if they fail."""
+    t0 = time.time()
+    guessed = 0
+    if infer and not net.valid_claims():
+        from .infer import infer_claims
+        net = Network(net.input_labels, net.output_labels, net.layers)
+        net.set_claims(infer_claims(prog, net))
+        guessed = len(net.claims)
+        if log:
+            log(f"no claims: {guessed} guessed from samples ({time.time() - t0:.1f}s)")
+    try:
+        r = _symbolic_verify(prog, net, time_limit - (time.time() - t0), workers, log)
+    except _GiveUp as e:
+        return SymReport("unknown", _space(prog), time.time() - t0, detail=str(e))
+    r.seconds = time.time() - t0
+    if guessed and r.status == "proved":
+        r.detail = f"{guessed} claims guessed from samples; " + r.detail
+    return r
+
+
+def _symbolic_verify(prog: Program, net: Network, time_limit: float, workers: int, log) -> SymReport:
     from ortools.sat.python import cp_model
 
     if net.input_labels != input_labels(prog) or net.output_labels != output_labels(prog):
@@ -289,6 +315,8 @@ def symbolic_verify(prog: Program, net: Network, time_limit: float = 300.0, work
                 B = (1 << k) - 1
                 if B >= abs(keep):
                     break
+                if time.time() - t0 > time_limit:
+                    raise _GiveUp(f"time limit while bounding hidden units (layer {cur_layer[0]})")
                 sub = m.clone()
                 sub.Add(sense * z >= B + 1)
                 s = cp_model.CpSolver()
@@ -303,8 +331,8 @@ def symbolic_verify(prog: Program, net: Network, time_limit: float = 300.0, work
                 if abs(keep) <= KEEP_LIMIT:
                     out.append(keep)
                     continue
-                raise ValueError(f"could not bound a hidden unit for the symbolic check (layer {cur_layer[0]}, "
-                                 f"interval {lo}..{hi})")
+                raise _GiveUp(f"could not bound a hidden unit (layer {cur_layer[0]}, interval {lo}..{hi}): "
+                              "no bound below 2^60 was proved")
             m.Add(sense * z <= found)
             out.append(found if sense > 0 else -found)
         return out[1], out[0]

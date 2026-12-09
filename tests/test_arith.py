@@ -662,6 +662,38 @@ class TestClaims(unittest.TestCase):
                         for units, fc, ff in nf:
                             self.assertEqual(sum(w * h[j] for j, w in units.items()) + fc, ev(ff), (li, env))
 
+    def test_bare_network_gets_claims_guessed(self):
+        # a hand-made or shrunk network has no claims: they are guessed from samples (infer.py), then proved
+        p = parse(self.SRC)
+        net = compile_program(p)
+        net.claims, net.claims_digest = [], ""
+        rep = symbolic_verify(p, net, time_limit=120)
+        self.assertEqual(rep.status, "proved", rep.summary())
+        self.assertIn("guessed from samples", rep.detail)
+        self.assertEqual(net.claims, [])  # the caller's network is not changed
+
+    def test_guessed_claims_do_not_hide_a_wrong_network(self):
+        p = parse(self.SRC)
+        net = compile_program(p)
+        net.claims, net.claims_digest = [], ""
+        net.layers[-1].b[0] += 1
+        self.assertEqual(symbolic_verify(p, net, time_limit=120).status, "counterexample")
+
+    def test_guesses_find_every_compiler_bit_and_term(self):
+        import json
+        from ganglion.infer import infer_claims
+        p = parse_file(os.path.join(EXAMPLES, "..", "benchmarks", "problems", "textile_roll_invoice",
+                                    "textile_roll_invoice.gn"))
+        net = compile_best(p)
+
+        def sig(c):
+            return c["kind"], c["layer"], json.dumps(c.get("term")), c.get("k"), json.dumps(c.get("times"))
+
+        want = {sig(c) for c in net.valid_claims() if c["kind"] != "range"}
+        got = {sig(c) for c in infer_claims(p, net)}
+        self.assertTrue(want)
+        self.assertEqual(want - got, set())
+
     def test_wide_product_into_rounding_division(self):
         # 18e12 inputs; product range 3e8, quotient 120001 values: hopeless as one question, ~10 s with claims
         p = parse_file(os.path.join(EXAMPLES, "..", "benchmarks", "problems", "margin_collateral",

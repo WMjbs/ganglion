@@ -29,6 +29,9 @@
 > - **Two solvers**: OR-Tools 9.15's CP-SAT was caught calling satisfiable models INFEASIBLE when big coefficients
 >   meet big domains (smallest case: 3 variables, 2 constraints; fixed in 10.0.0rc1). Since a proof here *is* an
 >   INFEASIBLE answer, every one of them is asked again of Z3 (exact integers, no shared code) - see docs/design.md 5.3.
+> - **Networks without lemmas** (hand-made, shrunk): the verifier runs the network on samples, guesses the lemmas
+>   (bits, partial products, quotients as one unit or a difference of two) and proves them before use, as above.
+>   All 13 benchmark problems over 10^6 cases prove with their lemmas stripped (≤ 100 s) - docs/design.md 5.4.
 >
 > | example | plain compiler | optimizing compiler | Claude's hand design |
 > |---|---|---|---|
@@ -156,7 +159,7 @@ Claude가 손 설계에서 찾은 요령(억제 뉴런, bool을 큰 가중치로
 - 자연어 → 규칙 예시: [examples/enemy_ai.gn](examples/enemy_ai.gn) (게임 적 AI, 12,726가지 경우 검증 ✅), [examples/irrigation.gn](examples/irrigation.gn) (정원 물주기, 정수 입력 2개 + 상태, 9,696가지 경우 검증 ✅)
 - **기호적 검증**: 전수 확인이 불가능한 큰 문제도 CP-SAT로 "다른 출력을 내는 입력이 없음"을 증명한다.
   [examples/irrigation_fine.gn](examples/irrigation_fine.gn)(약 4.1억 가지): AI 망 13개 0.1초, 컴파일러 망 39개 30초에 증명. 자세한 내용은 [docs/design.md §5.1](docs/design.md).
-  큰 곱·나눗셈은 컴파일러가 붙인 **보조정리**(비트, 부분곱, 몫 등)를 검증기가 하나씩 먼저 증명하고 쌓아서 푼다. 증명 못 한 보조정리는 버리므로 결과의 엄밀성은 그대로다.
+  큰 곱·나눗셈은 컴파일러가 붙인 **보조정리**(비트, 부분곱, 몫 등)를 검증기가 하나씩 먼저 증명하고 쌓아서 푼다. 증명 못 한 보조정리는 버리므로 결과의 엄밀성은 그대로다. 보조정리가 없는 망(손 설계, shrink 결과)은 검증기가 표본에서 보조정리를 추측해 같은 방식으로 증명한다([docs/design.md §5.4](docs/design.md)).
   예: 증거금 전체 범위판(1.8·10¹³가지, 989뉴런) 900초에도 답 없음 → 8초에 증명 ([docs/design.md §5.2](docs/design.md)).
   이 증명 방식 덕분에 곱·나눗셈 회로를 더 작은 모양(비트당 1층)으로 바꿀 수 있었고, 최적화 컴파일러도 곱·나눗셈을 앞단 망으로 떼어 내 처리한다:
   같은 문제 989 → **188뉴런**(증명 30~70초), 배송 요금 전체 범위판 644 → 173.
