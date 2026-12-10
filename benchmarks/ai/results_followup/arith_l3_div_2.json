@@ -1,0 +1,21 @@
+{
+ "problem": "arith_l3_div",
+ "run": 2,
+ "proved": true,
+ "seconds": 118.6,
+ "neurons": 20,
+ "layers": 2,
+ "rounds": [
+  {
+   "n": 1,
+   "status": "proved",
+   "summary": "VERIFIED: matches the rules on all 215306 cases",
+   "neurons": 20,
+   "wrong_cases": 0,
+   "space": 215306,
+   "tools": "",
+   "author_seconds": 116.5,
+   "error": ""
+  }
+ ]
+}

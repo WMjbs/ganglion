@@ -30,6 +30,7 @@ PROBLEMS = {  # name -> (file, module or None, kind of problem)
 RUNS, ROUNDS, PROOF_SECONDS, PARALLEL = 3, 4, 300.0, 3
 RESULTS = os.path.join(HERE, "results")
 SET, REPORT, TITLE = "base", "RELIABILITY.md", "AI author reliability (Codex, from scratch)"
+DIVISION = {}  # problem -> state floor division in the prompt (follow-up set)
 
 
 def use_set(name: str) -> None:
@@ -41,11 +42,20 @@ def use_set(name: str) -> None:
         PROBLEMS = {n: (d["file"], None, d["kind"]) for n, d in idx.items()}
         RESULTS = os.path.join(HERE, "results_ladder")
         REPORT, TITLE, RUNS = "LADDER.md", "Difficulty ladder: where does the AI author go wrong? (Codex)", 2
+    if name == "followup":
+        with open(os.path.join(HERE, "ladder", "followup.json"), encoding="utf-8") as f:
+            idx = json.load(f)
+        PROBLEMS = {n: (d["file"], None, d["kind"]) for n, d in idx.items()}
+        DIVISION.update({n: d["division_note"] for n, d in idx.items()})
+        RESULTS = os.path.join(HERE, "results_followup")
+        REPORT, TITLE, RUNS = "LADDER_FOLLOWUP.md", "Difficulty ladder follow-up: hidden traps, stated division (Codex)", 2
 
 
 def one(name: str, k: int) -> dict:
     from ganglion import fixloop as F
     F.SYMBOLIC_SECONDS = PROOF_SECONDS
+    if SET != "base":  # ladder experiments: the first run's prompt, unless the follow-up states division
+        F.SPEC_DIVISION = DIVISION.get(name, False)
     file, module, _ = PROBLEMS[name]
     path = os.path.join(ROOT, file)
     target = F.SystemTarget(path, module) if module else F.ProgramTarget(path)
@@ -74,7 +84,7 @@ def run_job(name, k):
 def compiler_size(file, module):
     from ganglion.optimize import compile_best
     from ganglion.parser import parse_file
-    if module or SET == "ladder":  # the ladder's big logic programs take the compiler up to an hour each
+    if module or SET != "base":  # the ladder's big logic programs take the compiler up to an hour each
         return None
     net = compile_best(parse_file(os.path.join(ROOT, file)))
     return net.neuron_count(), len(net.hidden_sizes())
@@ -82,7 +92,7 @@ def compiler_size(file, module):
 
 def ladder_table(rows) -> list:
     """Per problem: size of the problem and the first answer of every run (wrong: share of the cases it gets wrong)."""
-    with open(os.path.join(HERE, "ladder", "index.json"), encoding="utf-8") as f:
+    with open(os.path.join(HERE, "ladder", "index.json" if SET == "ladder" else "followup.json"), encoding="utf-8") as f:
         idx = json.load(f)
     L = ["## By level", "", "| problem | rules (live) | cases | first answers | wrong rounds | ended proved |",
          "|---|---|---|---|---|---|"]
@@ -128,7 +138,7 @@ def summarize():
          f"{cnt([x['status'] for x in all_rounds], 'invalid')} invalid.  "
          f"Runs ending proved: {sum(r['proved'] for r in rows)} of {len(rows)}.  "
          f"Answers where the author used tools: {sum(1 for x in all_rounds if x['tools'])}.", "",
-         *(ladder_table(rows) if SET == "ladder" else []),
+         *(ladder_table(rows) if SET != "base" else []),
          "## Per problem", "",
          "| problem | kind | run | rounds (status) | final neurons / layers | compiler | time |",
          "|---|---|---|---|---|---|---|"]
@@ -158,7 +168,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--one", nargs=2)
     ap.add_argument("--summary", action="store_true")
-    ap.add_argument("--set", default="base", choices=["base", "ladder"])
+    ap.add_argument("--set", default="base", choices=["base", "ladder", "followup"])
     a = ap.parse_args()
     use_set(a.set)
     os.makedirs(RESULTS, exist_ok=True)

@@ -1,0 +1,11 @@
+ganglion trap_saturate
+input  step : int[0..7]
+input  down : bool
+input  a    : int[0..12]
+input  b    : int[0..12]
+state  count : int[0..20] = 0
+output net   : int[0..12] = 0
+output full  : bool = false
+rule down          -> count = count - step, net = a - b
+rule count >= 18   -> count = count + step, net = a - b, full = true
+else               -> count = count + step, net = b - a

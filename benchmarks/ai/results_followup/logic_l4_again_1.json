@@ -1,0 +1,43 @@
+{
+ "problem": "logic_l4_again",
+ "run": 1,
+ "proved": true,
+ "seconds": 1367.0,
+ "neurons": 97,
+ "layers": 4,
+ "rounds": [
+  {
+   "n": 1,
+   "status": "wrong",
+   "summary": "wrong on 323 of 36864 cases",
+   "neurons": 108,
+   "wrong_cases": 323,
+   "space": 36864,
+   "tools": "",
+   "author_seconds": 591.2,
+   "error": ""
+  },
+  {
+   "n": 2,
+   "status": "wrong",
+   "summary": "wrong on 703 of 36864 cases",
+   "neurons": 97,
+   "wrong_cases": 703,
+   "space": 36864,
+   "tools": "4 (\"C:\\\\WINDOWS\\\\System32\\\\WindowsPowerShell\\\\v1.0\\\\powershell.exe\" -Command \"python -c 'import scipy; print(scipy.__versio; \"C:\\\\WINDOWS\\\\System32\\\\WindowsPowerShell\\\\v1.0\\\\powershell.exe\" -Command 'Get-Command python, py, node -ErrorAction Sil; \"C:\\\\WINDOWS\\\\System32\\\\WindowsPowerShell\\\\v1.0\\\\powershell.exe\" -Command \"@'\nimport json, numpy as np\nfrom itertools im; \"C:\\\\WINDOWS\\\\System32\\\\WindowsPowerShell\\\\v1.0\\\\powershell.exe\" -Command \"@'\nimport json, numpy as np\nfrom itertools im)",
+   "author_seconds": 381.6,
+   "error": ""
+  },
+  {
+   "n": 3,
+   "status": "proved",
+   "summary": "VERIFIED: matches the rules on all 36864 cases",
+   "neurons": 97,
+   "wrong_cases": 0,
+   "space": 36864,
+   "tools": "5 (\"C:\\\\WINDOWS\\\\System32\\\\WindowsPowerShell\\\\v1.0\\\\powershell.exe\" -Command 'python -c \"import scipy; print(scipy.__versio; \"C:\\\\WINDOWS\\\\System32\\\\WindowsPowerShell\\\\v1.0\\\\powershell.exe\" -Command '$env:OPENBLAS_NUM_THREADS='\"'1'\n@'\nimport ite; \"C:\\\\WINDOWS\\\\System32\\\\WindowsPowerShell\\\\v1.0\\\\powershell.exe\" -Command '$env:OPENBLAS_NUM_THREADS='\"'1'\n@'\nimport ite; \"C:\\\\WINDOWS\\\\System32\\\\WindowsPowerShell\\\\v1.0\\\\powershell.exe\" -Command '$env:OPENBLAS_NUM_THREADS='\"'1'\n@'\nimport ite; \"C:\\\\WINDOWS\\\\System32\\\\WindowsPowerShell\\\\v1.0\\\\powershell.exe\" -Command '$env:OPENBLAS_NUM_THREADS='\"'1'\n@'\nimport ite)",
+   "author_seconds": 391.4,
+   "error": ""
+  }
+ ]
+}

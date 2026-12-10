@@ -1,0 +1,21 @@
+{
+ "problem": "arith_l4_div",
+ "run": 1,
+ "proved": true,
+ "seconds": 407.0,
+ "neurons": 124,
+ "layers": 5,
+ "rounds": [
+  {
+   "n": 1,
+   "status": "proved",
+   "summary": "VERIFIED: matches the rules on all 215306 cases",
+   "neurons": 124,
+   "wrong_cases": 0,
+   "space": 215306,
+   "tools": "",
+   "author_seconds": 403.0,
+   "error": ""
+  }
+ ]
+}

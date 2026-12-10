@@ -70,6 +70,7 @@ def codex_author(model: str = None, effort: str = None, timeout: float = 1800.0)
         wd = tempfile.mkdtemp(prefix="gn_codex_")
         out = os.path.join(wd, "last_message.txt")
         cmd = [exe, "exec", "--sandbox", "read-only", "--skip-git-repo-check", "--ephemeral", "--json",
+               "-c", "approval_policy=never",  # non-interactive: a saved "ask a human" policy made exec fail
                "-C", wd, "-o", out]
         if model:
             cmd += ["-m", model]
@@ -231,11 +232,17 @@ class ProgramTarget(Target):
         return ("The network must compute EXACTLY what these rules compute, for every combination of inputs and "
                 "states in their declared ranges (first rule whose condition holds fires; outputs it does not set "
                 "take their default; states it does not set keep their value; int assignments saturate at the "
-                "declared range):\n\n" + src)
+                "declared range" + (DIVISION_NOTE if SPEC_DIVISION else "") + "):\n\n" + src)
 
     def check(self, net: Network, max_examples: int = 8) -> Check:
         return _check_rules(self.prog, net, max_examples)
 
+
+# Integer division in rules: floor (toward minus infinity), as in Python.  Stated in the prompt since the ladder
+# follow-up (docs/design.md 6.8): left out, Codex truncated toward zero on 4 of 4 runs of arith_l4/l5; stated, 0 of 6
+# wrong.  False reproduces the prompt of the first ladder run.
+SPEC_DIVISION = True
+DIVISION_NOTE = "; a / d is floor division, rounding toward minus infinity also for negatives: (-5) / 3 = -2"
 
 SYMBOLIC_SECONDS = 300.0  # time limit of one symbolic proof (per stage); `ganglion fix --proof-seconds`
 MAX_BITS = 60  # the symbolic verifier works with bounds below 2^60

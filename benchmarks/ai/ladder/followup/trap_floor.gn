@@ -1,0 +1,9 @@
+ganglion trap_floor
+input  a : int[-12..12]
+input  b : int[-6..6]
+input  up : bool
+output q : int[-10..10] = 0
+output r : int[-10..10] = 0
+rule up && a > b  -> q = (a - b + 2) / 3, r = (a + b) / 4
+rule up           -> q = (a - b) / 3, r = (2*a - b) / 5
+else              -> q = (b - a) / 2, r = (a + 1) / 2

@@ -1,0 +1,32 @@
+{
+ "problem": "trap_default_bare",
+ "run": 2,
+ "proved": true,
+ "seconds": 185.6,
+ "neurons": 14,
+ "layers": 2,
+ "rounds": [
+  {
+   "n": 1,
+   "status": "wrong",
+   "summary": "wrong on 132 of 900 cases",
+   "neurons": 13,
+   "wrong_cases": 132,
+   "space": 900,
+   "tools": "",
+   "author_seconds": 106.2,
+   "error": ""
+  },
+  {
+   "n": 2,
+   "status": "proved",
+   "summary": "VERIFIED: matches the rules on all 900 cases",
+   "neurons": 14,
+   "wrong_cases": 0,
+   "space": 900,
+   "tools": "",
+   "author_seconds": 79.3,
+   "error": ""
+  }
+ ]
+}

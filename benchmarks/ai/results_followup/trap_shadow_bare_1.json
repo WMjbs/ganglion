@@ -1,0 +1,21 @@
+{
+ "problem": "trap_shadow_bare",
+ "run": 1,
+ "proved": true,
+ "seconds": 134.2,
+ "neurons": 18,
+ "layers": 2,
+ "rounds": [
+  {
+   "n": 1,
+   "status": "proved",
+   "summary": "VERIFIED: matches the rules on all 1922 cases",
+   "neurons": 18,
+   "wrong_cases": 0,
+   "space": 1922,
+   "tools": "",
+   "author_seconds": 134.2,
+   "error": ""
+  }
+ ]
+}

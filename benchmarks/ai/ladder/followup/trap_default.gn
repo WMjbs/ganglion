@@ -1,0 +1,12 @@
+ganglion trap_default
+input  x    : int[0..9]
+input  sel  : {s1, s2, s3}
+state  keep : int[0..9] = 4
+state  mode : {off, on, wait} = wait
+output lvl  : int[0..9] = 5
+output tag  : {red, green, blue} = blue
+output ok   : bool = true
+rule sel == s1 && x > keep -> keep = x, lvl = x, mode = on
+rule sel == s2 && mode == on -> tag = red, ok = false, mode = off
+rule sel == s2 && x < 3    -> lvl = keep, keep = 0
+rule sel == s3 && mode != wait -> tag = green, mode = wait

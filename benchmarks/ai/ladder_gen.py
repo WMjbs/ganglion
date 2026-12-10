@@ -243,5 +243,32 @@ def main():
         json.dump(index, f, indent=1)
 
 
+def followup():
+    """Follow-up set (ladder/followup.json), after the first ladder run:
+    - the traps WITHOUT the comment that described them (the first run showed it to the author);
+    - arith_l3..l5 with floor division stated in the prompt (division_note), the cause of their wrong answers;
+    - logic_l4 again, its failed run having ended on a Codex approval error."""
+    d = os.path.join(OUT, "followup")
+    os.makedirs(d, exist_ok=True)
+    with open(os.path.join(OUT, "index.json"), encoding="utf-8") as f:
+        base = json.load(f)
+    index = {}
+    for name, text in TRAPS.items():
+        bare = "\n".join(l for l in text.splitlines() if not l.lstrip().startswith("//")) + "\n"
+        parse(bare)
+        with open(os.path.join(d, name + ".gn"), "w", encoding="utf-8") as f:
+            f.write(bare)
+        index[name + "_bare"] = {**base[name], "file": f"benchmarks/ai/ladder/followup/{name}.gn",
+                                 "kind": base[name]["kind"] + " (no comment)", "division_note": False}
+    for name in ("arith_l3", "arith_l4", "arith_l5"):
+        index[name + "_div"] = {**base[name], "kind": base[name]["kind"] + " + floor division stated",
+                                "division_note": True}
+    index["logic_l4_again"] = {**base["logic_l4"], "kind": "logic level 4 (approval fixed)", "division_note": False}
+    with open(os.path.join(OUT, "followup.json"), "w", encoding="utf-8") as f:
+        json.dump(index, f, indent=1)
+    print("\n".join(index))
+
+
 if __name__ == "__main__":
-    main()
+    import sys
+    followup() if "--followup" in sys.argv else main()
