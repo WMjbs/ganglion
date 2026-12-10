@@ -1,0 +1,424 @@
+"""The counterexample loop: an AI writes a module's weights, Ganglion checks them, the failures go back to the AI.
+
+    spec (rules or asserts) --> AI writes weights --> prove --> done
+                                    ^                   |
+                                    +-- counterexamples-+
+
+The AI is an untrusted author: nothing it says is believed, only what the checker proves.  The checker is the
+same as `ganglion verify` / `ganglion system prove`:
+  - rule module (A): the network must equal the module's rules on the whole declared domain;
+  - open module (B): the network is clamped to its declared types, and every system assert must hold.
+
+Authors (who writes the weights):
+  - "codex" (default): the local Codex CLI (`codex exec`, read-only sandbox, ephemeral session), using its
+    signed-in account.  Found via $GANGLION_CODEX, then `codex` on PATH, then the VS Code extension's binary.
+  - "claude-code": the local Claude Code CLI (`claude -p`, no tools), using the signed-in account.  Found via
+    $GANGLION_CLAUDE, then `claude` on PATH, then the VS Code extension's bundled binary.
+  - "api": the Anthropic Python SDK (`pip install anthropic`; credentials from the environment or
+    `ant auth login`).
+  - "cmd:COMMAND": any command; the prompt goes to its stdin, the answer is read from its stdout.
+  - a Python callable prompt -> text (tests).
+Every round is logged to a work directory: the prompt, the answer, the weights, the check result."""
+from __future__ import annotations
+
+import glob
+import json
+import os
+import re
+import shutil
+import subprocess
+import time
+from dataclasses import dataclass, field
+
+import numpy as np
+
+from .ast import BoolT, EnumT, IntT, fmt_value
+from .codec import input_labels, output_labels
+from .network import Network
+
+# ------------------------------------------------------------------ authors
+
+
+def find_claude() -> str:
+    exe = os.environ.get("GANGLION_CLAUDE") or shutil.which("claude")
+    if exe:
+        return exe
+    pats = [os.path.expanduser("~/.vscode/extensions/anthropic.claude-code-*/resources/native-binary/claude*")]
+    hits = sorted(h for p in pats for h in glob.glob(p) if os.path.isfile(h))
+    if not hits:
+        raise RuntimeError("Claude Code CLI not found: set GANGLION_CLAUDE to the claude executable")
+    return hits[-1]
+
+
+def find_codex() -> str:
+    exe = os.environ.get("GANGLION_CODEX") or shutil.which("codex")
+    if exe:
+        return exe
+    pat = os.path.expanduser("~/.vscode/extensions/openai.chatgpt-*/bin/*/codex*")
+    hits = sorted(h for h in glob.glob(pat) if os.path.basename(h).lower() in ("codex", "codex.exe"))
+    if not hits:
+        raise RuntimeError("Codex CLI not found: set GANGLION_CODEX to the codex executable")
+    return hits[-1]
+
+
+def codex_author(model: str = None, effort: str = None, timeout: float = 1800.0):
+    """`codex exec` in a read-only sandbox in a scratch directory; the agent's last message is the answer."""
+    import tempfile
+    exe = find_codex()
+
+    def ask(prompt: str) -> str:
+        wd = tempfile.mkdtemp(prefix="gn_codex_")
+        out = os.path.join(wd, "last_message.txt")
+        cmd = [exe, "exec", "--sandbox", "read-only", "--skip-git-repo-check", "--ephemeral",
+               "-C", wd, "-o", out]
+        if model:
+            cmd += ["-m", model]
+        if effort:
+            cmd += ["-c", f"model_reasoning_effort={effort}"]
+        cmd.append("-")  # prompt from stdin
+        r = subprocess.run(cmd, input=prompt, capture_output=True, text=True, encoding="utf-8",
+                           errors="replace", timeout=timeout)
+        if r.returncode:
+            raise RuntimeError(f"codex exec failed ({r.returncode}): {(r.stderr or r.stdout)[-2000:]}")
+        if not os.path.exists(out):
+            raise RuntimeError(f"codex exec wrote no answer: {(r.stderr or r.stdout)[-2000:]}")
+        with open(out, encoding="utf-8", errors="replace") as f:
+            return f.read()
+    ask.label = f"codex{' ' + model if model else ''}"
+    return ask
+
+
+def claude_code_author(model: str = None, effort: str = None, timeout: float = 900.0):
+    exe = find_claude()
+
+    def ask(prompt: str) -> str:
+        cmd = [exe, "-p", "--output-format", "json", "--tools", "", "--no-session-persistence"]
+        if model:
+            cmd += ["--model", model]
+        if effort:
+            cmd += ["--effort", effort]
+        env = {k: v for k, v in os.environ.items() if k not in ("CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT")}
+        r = subprocess.run(cmd, input=prompt, capture_output=True, text=True, encoding="utf-8",
+                           timeout=timeout, env=env)
+        if r.returncode:
+            raise RuntimeError(f"claude -p failed ({r.returncode}): {(r.stderr or r.stdout)[-2000:]}")
+        try:
+            d = json.loads(r.stdout)
+        except json.JSONDecodeError:
+            return r.stdout
+        if d.get("is_error"):
+            raise RuntimeError(f"claude -p error: {d.get('result')}")
+        ask.cost_usd = getattr(ask, "cost_usd", 0.0) + float(d.get("total_cost_usd") or 0.0)
+        return d.get("result", "")
+    ask.label = f"claude-code{' ' + model if model else ''}"
+    return ask
+
+
+def api_author(model: str = "claude-opus-5-5", effort: str = "high"):
+    import anthropic  # optional dependency
+    client = anthropic.Anthropic()
+
+    def ask(prompt: str) -> str:
+        # Server-side refusal fallback (beta): on a policy decline the API re-runs the request on a fallback model.
+        resp = client.beta.messages.create(
+            model=model,
+            max_tokens=16000,
+            betas=["server-side-fallback-2026-07-01"],
+            fallbacks="default",
+            output_config={"effort": effort},
+            messages=[{"role": "user", "content": prompt}],
+        )
+        if resp.stop_reason == "refusal":
+            raise RuntimeError(f"the model declined: {resp.stop_details}")
+        return "".join(b.text for b in resp.content if b.type == "text")
+    ask.label = f"api {model}"
+    return ask
+
+
+def cmd_author(command: str):
+    def ask(prompt: str) -> str:
+        r = subprocess.run(command, shell=True, input=prompt, capture_output=True, text=True, encoding="utf-8")
+        if r.returncode:
+            raise RuntimeError(f"{command!r} failed ({r.returncode}): {r.stderr[-2000:]}")
+        return r.stdout
+    ask.label = f"cmd {command}"
+    return ask
+
+
+def make_author(spec: str, model: str = None, effort: str = None):
+    if spec == "codex":
+        return codex_author(model, effort)
+    if spec == "claude-code":
+        return claude_code_author(model, effort)
+    if spec == "api":
+        return api_author(model or "claude-opus-5-5", effort or "high")
+    if spec.startswith("cmd:"):
+        return cmd_author(spec[4:])
+    raise ValueError(f"unknown author {spec!r} (codex | claude-code | api | cmd:COMMAND)")
+
+
+# ------------------------------------------------------------------ targets
+
+@dataclass
+class Check:
+    ok: bool
+    summary: str  # one line
+    failures: list = field(default_factory=list)  # human/AI-readable lines
+
+
+def _type_text(t) -> str:
+    if isinstance(t, BoolT):
+        return "bool (unit is 0 or 1)"
+    if isinstance(t, IntT):
+        return f"int {t.lo}..{t.hi} (unit holds the integer)"
+    return f"one of {{{', '.join(t.values)}}} (one-hot: one unit per value, exactly one is 1)"
+
+
+class Target:
+    """What is being written: one module, its spec, its checker."""
+    kind = "A"  # "A" rule module | "B" open module
+
+    def interface(self) -> str:
+        prog = self.prog
+        lines = ["Input vector (in this order):"]
+        for v in prog.inputs + prog.states:
+            lines.append(f"  {v.name}: {_type_text(v.type)}" + ("  [current state]" if v in prog.states else ""))
+        lines.append(f"  units: {input_labels(prog)}")
+        lines.append("Output vector (in this order):")
+        for v in prog.outputs + prog.states:
+            nxt = "  [next state]" if v in prog.states else ""
+            lines.append(f"  {v.name}{chr(39) if nxt else ''}: {_type_text(v.type)}{nxt}")
+        lines.append(f"  units: {output_labels(prog)}")
+        return "\n".join(lines)
+
+    def network_from_text(self, text: str) -> Network:
+        m = re.search(r"```(?:json)?\s*(\{.*?\})\s*```", text, re.S)
+        raw = m.group(1) if m else text[text.find("{"): text.rfind("}") + 1]
+        if not raw:
+            raise ValueError("no JSON object in the answer")
+        d = json.loads(raw)
+        d.setdefault("format", "ganglion-net/0.1")
+        d.setdefault("inputs", input_labels(self.prog))
+        d.setdefault("outputs", output_labels(self.prog))
+        net = Network.from_dict(d)
+        if net.input_labels != input_labels(self.prog) or net.output_labels != output_labels(self.prog):
+            raise ValueError(f"inputs/outputs must be exactly {input_labels(self.prog)} / {output_labels(self.prog)}")
+        return net
+
+
+class ProgramTarget(Target):
+    """A single .gn rule program (kind A, outside any system)."""
+
+    def __init__(self, path: str):
+        from .parser import parse_file
+        self.path = path
+        self.prog = parse_file(path)
+        self.name = self.prog.name
+        if not self.prog.rules:
+            raise ValueError(f"{path} has no rules: an open module needs a system (.gns) and its asserts")
+
+    def spec(self) -> str:
+        with open(self.path, encoding="utf-8") as f:
+            src = f.read()
+        return ("The network must compute EXACTLY what these rules compute, for every combination of inputs and "
+                "states in their declared ranges (first rule whose condition holds fires; outputs it does not set "
+                "take their default; states it does not set keep their value; int assignments saturate at the "
+                "declared range):\n\n" + src)
+
+    def check(self, net: Network, max_examples: int = 8) -> Check:
+        return _check_rules(self.prog, net, max_examples)
+
+
+def _check_rules(prog, net, max_examples) -> Check:
+    from .codec import fmt_assign
+    from .symbolic import _space
+    from .verify import DEFAULT_LIMIT, verify
+    if _space(prog) <= DEFAULT_LIMIT:
+        rep = verify(prog, net, max_examples=max_examples)
+        exs, ok, summary = rep.examples, rep.ok and rep.exhaustive, rep.summary()
+        if not rep.ok:
+            summary = f"wrong on {rep.failures} of {rep.space} cases"
+    else:
+        from .symbolic import symbolic_verify
+        sr = symbolic_verify(prog, net)
+        exs, ok, summary = ([sr.example] if sr.example else []), sr.ok, sr.summary()
+    lines = []
+    for ce in exs:
+        got = ce.got if isinstance(ce.got, str) else f"{fmt_assign(ce.got[0])} | next {fmt_assign(ce.got[1])}"
+        lines.append(f"inputs [{fmt_assign(ce.inputs)}] state [{fmt_assign(ce.state)}]: "
+                     f"rules give {fmt_assign(ce.expected[0])} | next {fmt_assign(ce.expected[1])}; "
+                     f"your network gives {got}")
+    return Check(ok, summary, lines)
+
+
+class SystemTarget(Target):
+    """One module of a .gns system: kind A (rule module) or B (open module, judged by the system asserts)."""
+
+    def __init__(self, path: str, module: str, nets: dict = None):
+        from . import system as S
+        self.S = S
+        self.path = path
+        self.sys = S.parse_system(path, nets=nets)
+        if module not in self.sys.modules:
+            raise ValueError(f"no module {module} in {path} (modules: {', '.join(self.sys.order)})")
+        self.name = module
+        self.mod = self.sys.modules[module]
+        self.prog = self.mod.prog
+        self.kind = "B" if self.mod.open else "A"
+        self.nets = S.compile_modules(self.sys)  # the other modules' networks, compiled once
+
+    def spec(self) -> str:
+        texts = []
+        with open(self.path, encoding="utf-8") as f:
+            texts.append(f"=== system {os.path.basename(self.path)} ===\n{f.read()}")
+        for m in self.sys.order:
+            with open(self.sys.modules[m].path, encoding="utf-8") as f:
+                texts.append(f"=== module {m} ({os.path.basename(self.sys.modules[m].path)}) ===\n{f.read()}")
+        ctx = "\n\n".join(texts)
+        if self.kind == "A":
+            return (f"You are writing the weights of module `{self.name}`, a rule module.  Its network must compute "
+                    f"EXACTLY what its rules compute on every input/state in the declared ranges.  The whole system "
+                    f"is shown for context.\n\n{ctx}")
+        asserts = "\n".join(f"  {a.name}: {a.text}" for a in self.sys.asserts)
+        return (f"You are writing the weights of module `{self.name}`, an OPEN module: it has no rules, so how it "
+                f"behaves is your design.  Ganglion appends an exact clamp to its outputs (each output is cut to its "
+                f"declared range), then requires every assert of the system to hold on every tick, for every value "
+                f"the other modules can produce.  The other modules run their rules exactly.\n\nAsserts:\n{asserts}"
+                f"\n\n{ctx}")
+
+    def install(self, net: Network) -> Network:
+        """The network as the system runs it (open modules: clamped)."""
+        run = self.S.guard(self.prog, net) if self.mod.open else net
+        self.mod.net = run
+        self.nets[self.name] = run
+        return run
+
+    def check(self, net: Network, max_examples: int = 8) -> Check:
+        run = self.install(net)
+        if self.kind == "A":
+            c = _check_rules(self.prog, run, max_examples)
+            if not c.ok:
+                return c
+        else:
+            proofs = self.S.prove(self.sys, {**self.nets})
+            p = next(p for p in proofs if p.module == self.name)
+            if not p.ok:
+                return Check(False, p.detail, [p.detail])
+        bad, lines = [], []
+        for a in self.sys.asserts:
+            r = self.S.prove_assert(self.sys, a, max_examples=max_examples)
+            if r.ok:
+                continue
+            bad.append(a.name)
+            if not r.example:
+                lines.append(f"assert {a.name} ({a.text}): could not be decided ({r.note})")
+                continue
+            for ex in r.example.get("all", [r.example]):
+                ins = ex["opened inputs"].get(self.name)
+                outs = ex["opened outputs"].get(self.name)
+                where = (f"; module {self.name} got [{_fmt(ins)}] and output [{_fmt(outs)}]" if ins is not None
+                         else "")
+                lines.append(f"assert {a.name} ({a.text}) fails: {_fmt(ex['property values'])}{where}")
+        if bad:
+            return Check(False, f"asserts failing: {', '.join(bad)}", lines)
+        return Check(True, f"module proved, all {len(self.sys.asserts)} asserts proved", [])
+
+
+def _fmt(d) -> str:
+    return ", ".join(f"{k}={fmt_value(v)}" for k, v in (d or {}).items())
+
+
+# ------------------------------------------------------------------ the loop
+
+NET_RULES = """Network format (Ganglion integer ReLU network):
+- All weights and biases are integers (no fractions).  All arithmetic is exact integer arithmetic.
+- h0 = the input vector.  For each layer: h = W @ h_prev + b; if "relu" is true, h = max(h, 0).
+- W has one row per unit of the layer and one column per unit of the previous layer.
+- The last layer must have "relu": false and exactly one row per output unit.
+- bool outputs must be exactly 0 or 1, enum outputs exactly one-hot, int outputs the integer itself (no rounding).
+Useful exact building blocks on integers: step(x >= k) = relu(x-k+1) - relu(x-k); min(x,c) = x - relu(x-c);
+AND of 0/1 values a,b = relu(a+b-1); clamp(y,lo,hi) = lo + relu(y-lo) - relu(y-hi).
+Answer with ONLY one JSON object, no prose:
+{"inputs": [...], "outputs": [...], "layers": [{"W": [[...]], "b": [...], "relu": true}, ..., {"W": [[...]], "b": [...], "relu": false}]}"""
+
+
+@dataclass
+class Round:
+    n: int
+    ok: bool
+    summary: str
+    neurons: int = 0
+    seconds: float = 0.0
+    error: str = ""
+
+
+def build_prompt(target: Target, current: Network = None, history: list = None, last: Check = None,
+                 note: str = "") -> str:
+    parts = [f"You write the weights of a small exact neural network for Ganglion (module `{target.name}`).",
+             target.spec(), target.interface(), NET_RULES]
+    if current is not None:
+        parts.append("Current weights (they fail the checks below; fix them or replace them):\n"
+                     + json.dumps({"inputs": current.input_labels, "outputs": current.output_labels,
+                                   "layers": [{"W": L.W.tolist(), "b": L.b.tolist(), "relu": L.relu}
+                                              for L in current.layers]}))
+    if last is not None and not last.ok:
+        parts.append("The checker found these counterexamples (exact, not samples):\n"
+                     + "\n".join(f"- {x}" for x in last.failures[:12]))
+    if note:
+        parts.append(note)
+    if history:
+        parts.append("Earlier attempts in this loop:\n" + "\n".join(
+            f"- round {r.n}: {'ok' if r.ok else 'failed'}: {r.error or r.summary}" for r in history))
+    if target.kind == "A":
+        parts.append("Smaller is better (fewer ReLU units), but exactness comes first.")
+    return "\n\n".join(parts)
+
+
+def run_loop(target: Target, author, rounds: int = 5, start: Network = None, workdir: str = None,
+             log=print) -> tuple:
+    """Returns (network or None, list of Round).  The network returned is proved."""
+    workdir = workdir or os.path.join(os.getcwd(), f"fix_{target.name}")
+    os.makedirs(workdir, exist_ok=True)
+    history, current, last = [], start, None
+    if start is not None:
+        last = target.check(start)
+        log(f"start: {last.summary}")
+        if last.ok:
+            return start, history
+    note = ""
+    for n in range(1, rounds + 1):
+        prompt = build_prompt(target, current, history, last, note)
+        with open(os.path.join(workdir, f"round{n}.prompt.txt"), "w", encoding="utf-8") as f:
+            f.write(prompt)
+        t0 = time.perf_counter()
+        try:
+            answer = author(prompt)
+        except Exception as e:  # noqa: BLE001 - a failed call ends the loop, it is not the AI's fault
+            log(f"round {n}: author failed: {e}")
+            history.append(Round(n, False, "author failed", error=str(e)))
+            break
+        with open(os.path.join(workdir, f"round{n}.answer.txt"), "w", encoding="utf-8") as f:
+            f.write(answer)
+        try:
+            net = target.network_from_text(answer)
+        except (ValueError, KeyError, TypeError) as e:
+            r = Round(n, False, "invalid answer", seconds=time.perf_counter() - t0, error=f"invalid answer: {e}")
+            history.append(r)
+            log(f"round {n}: {r.error}")
+            note = f"Your previous answer could not be used: {e}.  Answer with one valid JSON object only."
+            continue
+        net.save(os.path.join(workdir, f"round{n}.json"))
+        last = target.check(net)
+        r = Round(n, last.ok, last.summary, net.neuron_count(), time.perf_counter() - t0)
+        history.append(r)
+        log(f"round {n}: {net.neuron_count()} neurons, {'PROVED' if last.ok else 'FAILED'}: {last.summary}")
+        for x in last.failures[:3]:
+            log(f"    {x}")
+        with open(os.path.join(workdir, "log.jsonl"), "a", encoding="utf-8") as f:
+            f.write(json.dumps({"round": n, "ok": last.ok, "summary": last.summary,
+                                "neurons": net.neuron_count(), "failures": last.failures[:12]},
+                               ensure_ascii=False) + "\n")
+        if last.ok:
+            return net, history
+        current, note = net, ""
+    return None, history

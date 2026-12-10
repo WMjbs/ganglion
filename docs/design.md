@@ -764,6 +764,38 @@ output alarm = safety.trip
 - 큰 모듈(sensor처럼 6.5만 가지)을 열어야 하는 assert의 기호적 증명. 지금은 열거라서 한도를 넘으면 그 모듈을 못 연다.
 - AI 고리 자동화: 반례를 AI에게 돌려줘 가중치를 고치게 하기.
 
+### 6.6 반례 고리 자동화 (2026-12-10, [fixloop.py](../ganglion/fixloop.py))
+`ganglion fix 파일.gn` 또는 `ganglion fix 시스템.gns --module m`으로 돌린다.
+- 한 라운드: AI가 가중치를 쓴다 → Ganglion이 증명한다 → 실패하면 반례를 담아 다시 묻는다.
+- AI는 **믿지 않는 작성자**다. 받는 것은 숫자뿐이고, 판정은 기존 검증기(`verify`, `system prove`)가 한다.
+- 프롬프트에 들어가는 것:
+  - 명세: 규칙 모듈은 `.gn` 규칙 전체, 열린 모듈은 시스템 전체와 assert.
+  - 입출력 단위(이름, 타입, 순서)와 망 형식, 정확한 정수 부품(계단, min, AND, 클램프).
+  - 현재 가중치, 반례(최대 12개, 표본이 아니라 검증기가 찾은 정확한 경우), 이전 라운드 요약.
+  - 열린 모듈의 반례에는 그 모듈이 받은 입력과 낸 출력이 함께 들어간다.
+- 답이 JSON이 아니거나 단위 이름·순서가 틀리면, 그 이유를 다음 라운드에 알려 준다.
+- 라운드마다 프롬프트, 답, 가중치, 판정을 작업 폴더(`fix_runs/`, 커밋 안 함)에 남긴다.
+
+작성자(`--author`):
+- `codex`(기본): 로컬 Codex CLI. `codex exec`를 읽기 전용 샌드박스, 임시 폴더, 세션 저장 없이 실행한다(사용자 결정: "AI는 Codex").
+- `claude-code`: 로컬 Claude Code CLI(`claude -p`, 도구 없음).
+- `api`: Anthropic SDK(선택 설치).
+- `cmd:명령`: 임의의 명령. 프롬프트를 stdin으로 넣고 stdout을 답으로 읽는다.
+
+**Codex 첫 실험** (모두 첫 라운드에 증명됨, 결과는 [examples/ai_nets/codex/](../examples/ai_nets/codex/)와 [brain_codex.json](../examples/reflex/brain_codex.json)):
+
+| 대상 | 출발 | Codex 결과 | 컴파일러 결과 |
+|---|---|---|---|
+| reflex의 brain (B) | brain_bad (no_overshoot 반례) | 뉴런 1개: `relu(2·(setpoint − temp))`. 위쪽 상한은 시스템 클램프에 맡김. assert 5개 모두 증명 | (열린 모듈이라 없음. 손 설계는 2개) |
+| thermostat (A) | 백지 | 뉴런 4개, **1층**. 306가지 전수 증명 | 4개, 2층 |
+| parking (A, 산술·상태) | 백지 | 뉴런 **6개**, 1층. 1,764가지 전수 증명 | 12개, 2층 |
+
+관찰:
+- AI가 컴파일러보다 작은 망을 쓴다. "AI는 더 작은 망을 찾고, 정확성은 증명기가 책임진다"는 §0의 그림이 실제로 작동한다.
+- 실제 AI로는 아직 **실패 후 고치는 라운드를 보지 못했다**(세 번 모두 첫 라운드에 통과).
+  Codex는 샌드박스 안에서 스스로 계산을 확인했을 수 있다. 고리의 되먹임 동작은 대본 작성자 테스트로 확인했다([test_fixloop.py](../tests/test_fixloop.py)).
+  어려운 문제(큰 벤치마크)로 실제 되먹임을 볼 차례다.
+
 ---
 
 ## 7. 결정된 사항

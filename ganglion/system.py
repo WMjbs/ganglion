@@ -528,16 +528,18 @@ def _abstraction(s: System, a: Assert, opened: set, limit: int):
     return order, free, n
 
 
-def _check_assert(s: System, a: Assert, opened: set, limit: int):
-    """None if the property holds on the abstraction, else a failing case."""
+def _check_assert(s: System, a: Assert, opened: set, limit: int, max_examples: int = 1):
+    """None if the property holds on the abstraction, else a failing case (with up to max_examples cases in
+    ex["all"])."""
     import itertools
     order, free, n = _abstraction(s, a, opened, limit)
     keys = list(free)
     engine = rules_engine(s)
     out_src = {o: src for o, src, _ in s.outputs}
+    found = []
     for combo in itertools.product(*(domain(free[k]) for k in keys)):
         vals = dict(zip(keys, combo))
-        outs = {}
+        outs, mins = {}, {}
         for m in order:
             prog = s.modules[m].prog
             ins = {}
@@ -545,6 +547,7 @@ def _check_assert(s: System, a: Assert, opened: set, limit: int):
                 src = s.wire_into(m, v.name).src
                 ins[v.name] = vals[src] if src in vals else outs[src[0]][src[1]]
             st = {v.name: vals[("state", m, v.name)] for v in prog.states}
+            mins[m] = {**ins, **st}
             outs[m], _ = engine(m, ins, st)
         env = {}
         for r in a.refs:
@@ -554,12 +557,18 @@ def _check_assert(s: System, a: Assert, opened: set, limit: int):
             ex = {"property values": env}
             ex["free"] = {(k[0] if k[0] is not None else "input") + "." + k[1] if k[0] != "state"
                           else f"{k[1]}.state.{k[2]}": v for k, v in vals.items()}
+            ex["opened inputs"] = mins
             ex["opened outputs"] = {m: outs[m] for m in order}
-            return ex, n
+            found.append(ex)
+            if len(found) >= max_examples:
+                break
+    if found:
+        found[0]["all"] = found
+        return found[0], n
     return None, n
 
 
-def prove_assert(s: System, a: Assert, limit: int = 300_000) -> AssertProof:
+def prove_assert(s: System, a: Assert, limit: int = 300_000, max_examples: int = 1) -> AssertProof:
     t0 = time.perf_counter()
     opened, total = set(), 0
     while True:
@@ -587,6 +596,8 @@ def prove_assert(s: System, a: Assert, limit: int = 300_000) -> AssertProof:
             if "too big" in ex:
                 ex = None
             else:
+                if max_examples > 1:
+                    ex, _ = _check_assert(s, a, opened, limit, max_examples)
                 note = ("cut values and states here range over their whole types, so the case may be unreachable; "
                         f"opening the remaining modules would pass {limit:,} cases")
             return AssertProof(a.name, False, [m for m in s.order if m in opened],

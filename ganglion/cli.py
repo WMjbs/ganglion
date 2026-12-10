@@ -5,6 +5,7 @@ import argparse
 import os
 import json
 import sys
+import time
 
 import numpy as np
 
@@ -449,6 +450,32 @@ def cmd_system(args) -> int:
     return 0 if all_ok else 1
 
 
+def cmd_fix(args) -> int:
+    from . import fixloop as F
+    if args.file.endswith(".gns"):
+        if not args.module:
+            raise ValueError("--module is required for a .gns system")
+        over = dict(x.split("=", 1) for x in (args.net or []))
+        target = F.SystemTarget(args.file, args.module, nets=over)
+        start = None if args.fresh else target.mod.net_path and Network.load(target.mod.net_path)
+    else:
+        target = F.ProgramTarget(args.file)
+        start = None if args.fresh or not args.start else Network.load(args.start)
+    start = start or None
+    author = F.make_author(args.author, args.model, args.effort)
+    print(f"fix {target.name} (kind {target.kind}) with {author.label}, up to {args.rounds} rounds")
+    workdir = args.workdir or os.path.join("fix_runs", f"{target.name}_{time.strftime('%Y%m%d_%H%M%S')}")
+    net, hist = F.run_loop(target, author, rounds=args.rounds, start=start, workdir=workdir)
+    print(f"log: {workdir}")
+    if net is None:
+        print(f"NOT FIXED after {len(hist)} rounds")
+        return 1
+    out = args.output or os.path.join(workdir, f"{target.name}.json")
+    net.save(out)
+    print(f"PROVED after {len(hist)} round(s): {net.summary()}  -> {out}")
+    return 0
+
+
 def main(argv=None) -> int:
     p = argparse.ArgumentParser(prog="ganglion", description="Compile rule programs into exact ReLU networks.")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -532,6 +559,20 @@ def main(argv=None) -> int:
                    help="use these weights for a module (AI-written); repeatable")
     s.add_argument("--assert-limit", type=int, default=300_000, help="max cases per assert abstraction")
     s.set_defaults(fn=cmd_system)
+
+    s = sub.add_parser("fix", help="counterexample loop: an AI writes weights until Ganglion proves them")
+    s.add_argument("file", help=".gn (rule program) or .gns (system; give --module)")
+    s.add_argument("--module", help="the module of the system to write")
+    s.add_argument("--author", default="codex", help="codex | claude-code | api | cmd:COMMAND")
+    s.add_argument("--model")
+    s.add_argument("--effort")
+    s.add_argument("--rounds", type=int, default=5)
+    s.add_argument("--fresh", action="store_true", help="ignore the current weights, write from scratch")
+    s.add_argument("--start", help=".gn: weights JSON to start from")
+    s.add_argument("--net", action="append", metavar="MODULE=FILE.json", help=".gns: weights to use")
+    s.add_argument("--workdir", help="where to log every round (default fix_runs/NAME_TIME)")
+    s.add_argument("-o", "--output", help="save the proved weights here")
+    s.set_defaults(fn=cmd_fix)
 
     args = p.parse_args(argv)
     try:
