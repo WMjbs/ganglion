@@ -531,44 +531,74 @@ def _abstraction(s: System, a: Assert, opened: set, limit: int):
     return order, free, n
 
 
-def _check_assert(s: System, a: Assert, opened: set, limit: int, max_examples: int = 1):
+def _check_assert(s: System, a: Assert, opened: set, limit: int, max_examples: int = 1, chunk: int = 1 << 18):
     """None if the property holds on the abstraction, else a failing case (with up to max_examples cases in
-    ex["all"])."""
-    import itertools
+    ex["all"]).  The cases are evaluated in numpy batches (vexec: the rules column by column); a failing case is
+    then re-run through the scalar interpreter, which builds the example."""
+    from .vexec import vec_cond, vec_net_step, vec_step
     order, free, n = _abstraction(s, a, opened, limit)
     keys = list(free)
-    engine = rules_engine(s)
+    doms = [np.array(domain(free[k])) for k in keys]
+    radix = [len(d) for d in doms]
     out_src = {o: src for o, src, _ in s.outputs}
-    found = []
-    for combo in itertools.product(*(domain(free[k]) for k in keys)):
-        vals = dict(zip(keys, combo))
-        outs, mins = {}, {}
+    bad = []
+    for lo in range(0, n, chunk):
+        m_ = min(chunk, n - lo)
+        idx = np.unravel_index(np.arange(lo, lo + m_), radix) if keys else ()
+        vals = {k: d[i] for k, d, i in zip(keys, doms, idx)}
+        outs = {}
         for m in order:
-            prog = s.modules[m].prog
+            mod = s.modules[m]
             ins = {}
-            for v in prog.inputs:
+            for v in mod.prog.inputs:
                 src = s.wire_into(m, v.name).src
                 ins[v.name] = vals[src] if src in vals else outs[src[0]][src[1]]
-            st = {v.name: vals[("state", m, v.name)] for v in prog.states}
-            mins[m] = {**ins, **st}
-            outs[m], _ = engine(m, ins, st)
+            st = {v.name: vals[("state", m, v.name)] for v in mod.prog.states}
+            outs[m], _ = (vec_net_step(mod.prog, mod.net, ins, st, m_) if mod.open else
+                          vec_step(mod.prog, ins, st, m_))
         env = {}
         for r in a.refs:
             src = out_src.get(r, (None, r))
             env[r] = vals[src] if src in vals else outs[src[0]][src[1]]
-        if not eval_cond(a.cond, env):
-            ex = {"property values": env}
-            ex["free"] = {(k[0] if k[0] is not None else "input") + "." + k[1] if k[0] != "state"
-                          else f"{k[1]}.state.{k[2]}": v for k, v in vals.items()}
-            ex["opened inputs"] = mins
-            ex["opened outputs"] = {m: outs[m] for m in order}
-            found.append(ex)
-            if len(found) >= max_examples:
+        ok = vec_cond(a.cond, env, m_)
+        if not ok.all():
+            bad += [lo + int(i) for i in np.flatnonzero(~ok)[:max_examples - len(bad)]]
+            if len(bad) >= max_examples:
                 break
-    if found:
-        found[0]["all"] = found
-        return found[0], n
-    return None, n
+    if not bad:
+        return None, n
+    found = [_example(s, a, order, keys, [free[k] for k in keys], radix, i) for i in bad]
+    found[0]["all"] = found
+    return found[0], n
+
+
+def _example(s: System, a: Assert, order, keys, types, radix, i) -> dict:
+    combo = [domain(t)[int(j)] for t, j in zip(types, np.unravel_index(i, radix))] if keys else []
+    vals = dict(zip(keys, combo))
+    engine = rules_engine(s)
+    out_src = {o: src for o, src, _ in s.outputs}
+    outs, mins = {}, {}
+    for m in order:
+        prog = s.modules[m].prog
+        ins = {}
+        for v in prog.inputs:
+            src = s.wire_into(m, v.name).src
+            ins[v.name] = vals[src] if src in vals else outs[src[0]][src[1]]
+        st = {v.name: vals[("state", m, v.name)] for v in prog.states}
+        mins[m] = {**ins, **st}
+        outs[m], _ = engine(m, ins, st)
+    env = {}
+    for r in a.refs:
+        src = out_src.get(r, (None, r))
+        env[r] = vals[src] if src in vals else outs[src[0]][src[1]]
+    if eval_cond(a.cond, env):  # the vectorized and the scalar interpreter disagree: never hide that
+        raise AssertionError(f"assert {a.name}: vexec and interp disagree on case {vals}")
+    ex = {"property values": env}
+    ex["free"] = {(k[0] if k[0] is not None else "input") + "." + k[1] if k[0] != "state"
+                  else f"{k[1]}.state.{k[2]}": v for k, v in vals.items()}
+    ex["opened inputs"] = mins
+    ex["opened outputs"] = {m: outs[m] for m in order}
+    return ex
 
 
 def _space_of(s: System, a: Assert, opened: set) -> int:
