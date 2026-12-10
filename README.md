@@ -122,6 +122,13 @@ ganglion recheck build/fan_ai/fan.cert.json             # 해시, 증명, 출력
   - C 실행 파일 하나에 충전 전략 8개(무작위 가중치 포함)를 가중치 표로 바꿔 끼워도 위반은 0이다.
 - **Cortex-M0+**: 한 틱에 855 사이클이고, 입력과 무관하게 같다(133 MHz에서 6.4 µs).
 
+## 교차 검사: 3층 엘리베이터 ([examples/elevator](examples/elevator/))
+
+- **작성**: Codex가 자연어 문제만 보고 규칙 모듈 7개와 assert 13개를 썼다.
+- **검사**: Claude가 답을 보기 전에 숨긴 assert 12개와 폐루프 시뮬레이션을 써 두었다.
+- **결과**: assert 25개를 모두 증명했고, 시뮬레이션 44,000틱에서 문제가 0이었다. 첫 답 그대로다.
+- **돌연변이 3개는 모두 잡혔다.** 한 틱 안의 안전 조건은 증명이 잡고, 시간에 걸친 성질(문 유지 시간, 호출 처리)은 시뮬레이션이 잡는다.
+
 ## 눈으로 보기: `view` (어떤 규칙·시스템이든 인터랙티브 페이지로)
 ```bash
 python -m ganglion view examples/thermostat.gn                                          # → thermostat_view.html

@@ -1,0 +1,11 @@
+ganglion request
+
+input pressed : bool
+input here : bool
+state pending : bool = false
+output serve : bool = false
+output waiting : bool = false
+
+// A service signal opens the door and stops the motor in this tick.
+rule here && (pressed || pending) -> serve = true, pending = false
+rule pressed || pending -> waiting = true, pending = true

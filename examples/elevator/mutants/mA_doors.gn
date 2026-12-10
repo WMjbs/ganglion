@@ -1,0 +1,17 @@
+ganglion doors
+
+input at_floor : bool
+input serve0 : bool
+input serve1 : bool
+input serve2 : bool
+input obstruct : bool
+input overload : bool
+input estop : bool
+state open_ticks : int[0..3] = 0
+output door : {open, close} = close
+
+// Count consecutive open commands, including the opening tick.
+rule !at_floor -> open_ticks = 0
+rule estop || obstruct || overload || serve0 || serve1 || serve2 -> door = open, open_ticks = open_ticks + 1
+rule open_ticks > 0 && open_ticks < 2 -> door = open, open_ticks = open_ticks + 1
+else -> open_ticks = 0

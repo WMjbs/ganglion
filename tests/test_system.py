@@ -2,6 +2,7 @@
 import os
 import random
 import shutil
+import sys
 import tempfile
 import unittest
 
@@ -358,6 +359,43 @@ class TestBMS(unittest.TestCase):
             self.assertEqual(failed, {"charges_when_empty"})
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
+
+
+ELEV = os.path.join(ROOT, "examples", "elevator")
+
+
+class TestElevator(unittest.TestCase):
+    """Written by Codex from problem.md; checked by hidden acceptance asserts and a closed-loop simulation that the
+    author never saw.  The checks must also catch deliberately broken variants (mutants/)."""
+
+    @classmethod
+    def setUpClass(cls):
+        sys.path.insert(0, ELEV)
+        import acceptance_sim
+        cls.sim = acceptance_sim
+
+    def _variant(self, mutant):
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp, True)
+        for f in os.listdir(ELEV):
+            if f.endswith((".gn", ".gns")):
+                shutil.copy(os.path.join(ELEV, f), tmp)
+        shutil.copy(os.path.join(ELEV, "mutants", mutant), os.path.join(tmp, mutant.split("_", 1)[1]))
+        return tmp
+
+    def test_acceptance_asserts(self):
+        s = S.parse_system(os.path.join(ELEV, "acceptance.gns"))
+        self.assertTrue(all(p.ok for p in S.prove(s, S.compile_modules(s))))
+        self.assertEqual([a.name for a in s.asserts if not S.prove_assert(s, a).ok], [])
+
+    def test_closed_loop(self):
+        problems, mismatches = self.sim.run(os.path.join(ELEV, "elevator.gns"), ticks=1500, quiet=True)
+        self.assertEqual((problems, mismatches), ([], 0))
+
+    def test_mutants_are_caught(self):
+        for mutant in sorted(os.listdir(os.path.join(ELEV, "mutants"))):
+            problems, _ = self.sim.run(os.path.join(self._variant(mutant), "elevator.gns"), ticks=1500, quiet=True)
+            self.assertTrue(problems, mutant)
 
 
 if __name__ == "__main__":

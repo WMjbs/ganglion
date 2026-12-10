@@ -1,0 +1,23 @@
+ganglion drive
+
+input at_floor : bool
+input floor : int[0..2]
+input wait0 : bool
+input wait1 : bool
+input wait2 : bool
+input door_closed : bool
+input door : {open, close}
+input estop : bool
+state direction : {stop, up, down} = stop
+output motor : {stop, up, down} = stop
+
+// Retain the last travel direction through stops and safety interlocks.
+rule estop || !door_closed || door == open -> motor = stop
+rule !at_floor && direction == up -> motor = up
+rule !at_floor && direction == down -> motor = down
+rule !at_floor -> motor = stop
+
+// Both directions have calls only at floor 1. Break a tie in favor of up when direction is stop.
+rule floor == 1 && wait0 && wait2 && direction == down -> motor = down, direction = down
+rule (floor == 0 && wait1) || (floor < 2 && wait2) -> motor = up, direction = up
+rule (floor > 0 && wait0) || (floor == 2 && wait1) -> motor = down, direction = down
