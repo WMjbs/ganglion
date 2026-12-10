@@ -69,7 +69,7 @@ def codex_author(model: str = None, effort: str = None, timeout: float = 1800.0)
     def ask(prompt: str) -> str:
         wd = tempfile.mkdtemp(prefix="gn_codex_")
         out = os.path.join(wd, "last_message.txt")
-        cmd = [exe, "exec", "--sandbox", "read-only", "--skip-git-repo-check", "--ephemeral",
+        cmd = [exe, "exec", "--sandbox", "read-only", "--skip-git-repo-check", "--ephemeral", "--json",
                "-C", wd, "-o", out]
         if model:
             cmd += ["-m", model]
@@ -80,6 +80,7 @@ def codex_author(model: str = None, effort: str = None, timeout: float = 1800.0)
                            errors="replace", timeout=timeout)
         if r.returncode:
             raise RuntimeError(f"codex exec failed ({r.returncode}): {(r.stderr or r.stdout)[-2000:]}")
+        ask.last_trace = r.stdout  # JSONL events: what the agent did (commands it ran, files it read)
         if not os.path.exists(out):
             raise RuntimeError(f"codex exec wrote no answer: {(r.stderr or r.stdout)[-2000:]}")
         with open(out, encoding="utf-8", errors="replace") as f:
@@ -229,6 +230,27 @@ class ProgramTarget(Target):
         return _check_rules(self.prog, net, max_examples)
 
 
+MAX_BITS = 60  # the symbolic verifier works with bounds below 2^60
+
+
+def _magnitude_hint(prog, net) -> str:
+    """A hint when plain interval arithmetic bounds the values above 2^MAX_BITS.  Only a hint: interval bounds of
+    deep networks are loose, and networks far over it are still proved with lemmas (claims)."""
+    from .cexport import net_bounds
+    worst, per_layer = net_bounds(prog, net)
+    if worst < (1 << MAX_BITS):
+        return ""
+    where = ""
+    for li, units in enumerate(per_layer):
+        big = [j for j, (lo, hi) in enumerate(units) if max(abs(lo), abs(hi)) >= (1 << MAX_BITS)]
+        if big:
+            where = f" (first in layer {li}, units {big[:6]})"
+            break
+    return (f"Interval arithmetic over the declared input ranges lets a value or partial sum reach about "
+            f"2^{worst.bit_length() - 1}{where}; values that provably stay small (below 2^{MAX_BITS}) are much "
+            f"easier to prove.")
+
+
 def _check_rules(prog, net, max_examples) -> Check:
     from .codec import fmt_assign
     from .symbolic import _space
@@ -242,6 +264,10 @@ def _check_rules(prog, net, max_examples) -> Check:
         from .symbolic import symbolic_verify
         sr = symbolic_verify(prog, net)
         exs, ok, summary = ([sr.example] if sr.example else []), sr.ok, sr.summary()
+        if not ok and not exs:  # undecided: say why, so the author can make the network easier to prove
+            return Check(False, summary, [f"the proof could not decide: {summary}.  Prefer smaller weights and "
+                                          f"fewer layers; hidden values with tight, obvious bounds are easier.  "
+                                          + _magnitude_hint(prog, net)])
     lines = []
     for ce in exs:
         got = ce.got if isinstance(ce.got, str) else f"{fmt_assign(ce.got[0])} | next {fmt_assign(ce.got[1])}"
@@ -328,6 +354,21 @@ def _fmt(d) -> str:
     return ", ".join(f"{k}={fmt_value(v)}" for k, v in (d or {}).items())
 
 
+def tool_summary(trace: str) -> str:
+    """Commands/tools the author ran, from a Codex --json event stream ('' if none)."""
+    cmds = []
+    for line in trace.splitlines():
+        try:
+            ev = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        item = ev.get("item") or {}
+        if ev.get("type") == "item.completed" and item.get("type") not in (None, "agent_message", "reasoning"):
+            c = item.get("command") or item.get("type")
+            cmds.append(str(c)[:120])
+    return f"{len(cmds)} ({'; '.join(cmds[:5])}{' ...' if len(cmds) > 5 else ''})" if cmds else ""
+
+
 # ------------------------------------------------------------------ the loop
 
 NET_RULES = """Network format (Ganglion integer ReLU network):
@@ -399,6 +440,13 @@ def run_loop(target: Target, author, rounds: int = 5, start: Network = None, wor
             break
         with open(os.path.join(workdir, f"round{n}.answer.txt"), "w", encoding="utf-8") as f:
             f.write(answer)
+        trace = getattr(author, "last_trace", None)
+        if trace:
+            with open(os.path.join(workdir, f"round{n}.trace.jsonl"), "w", encoding="utf-8") as f:
+                f.write(trace)
+            tools = tool_summary(trace)
+            if tools:
+                log(f"round {n}: the author used tools: {tools}")
         try:
             net = target.network_from_text(answer)
         except (ValueError, KeyError, TypeError) as e:
@@ -408,7 +456,12 @@ def run_loop(target: Target, author, rounds: int = 5, start: Network = None, wor
             note = f"Your previous answer could not be used: {e}.  Answer with one valid JSON object only."
             continue
         net.save(os.path.join(workdir, f"round{n}.json"))
-        last = target.check(net)
+        try:
+            last = target.check(net)
+        except Exception as e:  # noqa: BLE001 - a checker crash on these weights is a failed round, not the end
+            last = Check(False, f"checker failed: {type(e).__name__}",
+                         [f"the checker could not handle these weights ({type(e).__name__}: {str(e)[:200]}); "
+                          f"keep weights and hidden values small.  " + _magnitude_hint(target.prog, net)])
         r = Round(n, last.ok, last.summary, net.neuron_count(), time.perf_counter() - t0)
         history.append(r)
         log(f"round {n}: {net.neuron_count()} neurons, {'PROVED' if last.ok else 'FAILED'}: {last.summary}")

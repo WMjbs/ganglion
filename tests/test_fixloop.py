@@ -78,5 +78,25 @@ class TestFixLoop(unittest.TestCase):
                                      '"layers": [{"W": [[1, 0]], "b": [0], "relu": false}]}')
 
 
+class TestCheckerTrouble(unittest.TestCase):
+    def test_checker_crash_is_a_failed_round(self):
+        target = F.ProgramTarget(GRADE)
+        good = json.dumps(compile_best(target.prog).to_dict())
+        calls = {"n": 0}
+        real = target.check
+
+        def flaky(net, max_examples=8):
+            calls["n"] += 1
+            if calls["n"] == 1:
+                raise MemoryError("bad allocation")
+            return real(net, max_examples)
+        target.check = flaky
+        author = scripted(good)
+        net, hist = F.run_loop(target, author, rounds=3, workdir=tempfile.mkdtemp(), log=lambda *_: None)
+        self.assertIsNotNone(net)
+        self.assertEqual([r.ok for r in hist], [False, True])
+        self.assertIn("could not handle these weights", author.prompts[1])
+
+
 if __name__ == "__main__":
     unittest.main()
