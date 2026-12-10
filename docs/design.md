@@ -1009,6 +1009,37 @@ output alarm = safety.trip
 - 그래서 구성법을 기본으로 켰다(`SPEC_RECIPE = True`).
 - 남은 약점은 큰 망을 손으로 JSON에 적는 일이다. 후보: AI가 가중치를 만드는 스크립트를 쓰고 그것을 실행하게 하는 방식. 지금은 Codex가 읽기 전용 sandbox에서 실행된다.
 - 표본이 문제당 2회라 차이는 방향만 보여 준다.
+- 후속 조치: 프롬프트에 "큰 망은 스크립트로 JSON을 만들고 모양(len(b) = W의 행 수, 행 길이 = 앞 층 크기)을 확인하라"를 넣었다. Codex는 읽기 전용 sandbox에서도 스크립트를 실행할 수 있다.
+  - 효과는 아직 측정하지 않았다.
+
+### 6.9 `ganglion build` / `recheck`: 한 명령과 증명 기록 (2026-12-10, [build.py](../ganglion/build.py))
+
+v0.1("PC에서 남이 써 볼 수 있음")의 핵심. 지금까지 흩어져 있던 기능을 한 명령으로 묶었다. compile/fix → verify/prove → export/table.
+
+- `build FILE.gn|.gns [--author compiler|codex|...] [--net ...] [--table]`
+  - 가중치를 정한다. 주어진 것을 쓰거나, 컴파일러가 쓰거나, AI가 반례 고리로 쓴다.
+  - 시스템에서 AI가 쓰는 모듈은 나머지 모듈이 정해진 뒤에 쓴다.
+  - 그다음 증명한다: 모듈 = 규칙, 열린 모듈의 clamp, 모든 assert.
+  - **전부 증명된 경우에만** C(+헤더), 가중치, 표, `.cert.json`을 쓴다.
+  - 실패한 빌드는 같은 폴더에 있던 예전 증명 기록도 지운다. 증명되지 않은 새 파일 옆에 예전 기록이 남지 않게 하기 위해서다.
+- **증명 기록**(`ganglion-cert/1`)에 남는 것:
+  - 소스·가중치·출력 파일마다 SHA-256. 텍스트는 CRLF를 LF로 읽어서, 다른 OS에서 git checkout해도 유효하다.
+  - 모듈마다 작성자(compiler / given / ai:codex + 라운드 수), 증명 방법과 경우 수.
+  - assert마다 범위("for any weights of brain" / "for these weights").
+- **`recheck`**:
+  - 해시를 대조한다.
+  - 증명을 처음부터 다시 한다.
+  - 출력을 가중치에서 다시 생성해 디스크의 파일, 기록과 바이트 단위로 비교한다.
+  - "배포한 C = 증명한 망"을 제3자가 확인할 수 있다. 증명기만 믿으면 되고 빌드한 사람은 믿지 않아도 된다.
+- 확인한 것:
+  - thermostat(컴파일러, 표 포함), reflex 시스템(4모듈, 5 assert, 표 포함), traffic_light(Codex가 1라운드에 5뉴런)를 빌드하고 recheck가 VALID.
+  - 생성된 C는 `gcc -std=c99 -Wall -Wextra`에서 경고 없이 컴파일된다.
+  - C나 가중치를 한 글자만 바꿔도 NOT VALID.
+  - 나쁜 뇌(brain_bad)는 assert no_overshoot에서 빌드가 거부된다.
+  - [tests/test_build.py](../tests/test_build.py) 6개.
+- 남은 것(v0.1의 3번): pip 설치.
+  - `runtime/`(gn_exec.c/h)이 패키지 밖에 있어서, 설치본에서는 `--table`이 런타임 파일을 찾지 못한다. 패키지 데이터로 옮겨야 한다.
+  - README 5분 따라 하기.
 
 ---
 

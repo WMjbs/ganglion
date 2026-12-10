@@ -59,6 +59,29 @@
 
 대상: 조건문이 이어지는 로직, "신호가 오면 어떤 동작" 같은 상태 기계/제어 로직처럼 **정답이 분명한 문제**.
 
+## 한 번에: `build` (규칙 → 증명된 C + 증명 기록)
+```bash
+python -m ganglion build examples/thermostat.gn                  # 컴파일러가 가중치 → 증명 → build/thermostat/
+python -m ganglion build examples/thermostat.gn --author codex    # AI(Codex)가 가중치, 반례 고리로 증명될 때까지
+python -m ganglion build examples/reflex/reflex.gns --table      # 시스템: 모듈 증명 + assert 증명 + 가중치 표
+python -m ganglion recheck build/thermostat/thermostat.cert.json # 누구나 다시 확인
+```
+- **증명된 것만 나온다.** 모듈 하나, assert 하나라도 증명되지 않으면 출력도 기록도 없다.
+- 나오는 것:
+  - `NAME.c` / `NAME.h`: 망 함수와, 참고용 if/else 규칙 함수. 헤더에 입출력 벡터의 칸마다 뜻이 적혀 있다.
+  - 가중치 JSON.
+  - `--table`이면 가중치 표(.gnt)와 고정 실행기 `gn_exec.c/h`.
+  - `NAME.cert.json`(증명 기록).
+- 증명 기록에 남는 것:
+  - 무엇을 어떻게 증명했는지: 전수 몇 경우, 기호적 증명, clamp, assert의 범위("뇌의 어떤 가중치에도").
+  - 가중치를 누가 썼는지: compiler / given / ai:codex, 라운드 수.
+  - 모든 소스·가중치·출력 파일의 SHA-256.
+- `recheck`가 하는 일:
+  - 해시를 대조한다.
+  - 증명을 처음부터 다시 한다.
+  - 출력을 가중치에서 다시 만들어 바이트 단위로 비교한다.
+  - 그래서 배포된 C가 "증명된 망 옆에 있는 파일"이 아니라 **바로 그 망**임을 확인한다. 공백 하나만 바뀌어도 거부한다.
+
 ## 사용법 (v0.1)
 ```bash
 python -m ganglion check   examples/thermostat.gn            # 문법·타입 검사

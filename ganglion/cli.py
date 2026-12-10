@@ -500,6 +500,21 @@ def cmd_fix(args) -> int:
     return 0
 
 
+def cmd_build(args) -> int:
+    from .build import BuildError, build
+    try:
+        build(args)
+    except BuildError as e:
+        print(str(e))
+        return 1
+    return 0
+
+
+def cmd_recheck(args) -> int:
+    from .build import recheck
+    return 0 if recheck(args.cert) else 1
+
+
 def main(argv=None) -> int:
     p = argparse.ArgumentParser(prog="ganglion", description="Compile rule programs into exact ReLU networks.")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -584,6 +599,26 @@ def main(argv=None) -> int:
                    help="use these weights for a module (AI-written); repeatable")
     s.add_argument("--assert-limit", type=int, default=300_000, help="max cases per assert abstraction")
     s.set_defaults(fn=cmd_system)
+
+    s = sub.add_parser("build", help="weights -> proof -> C (and weight tables) + a certificate, in one step")
+    s.add_argument("file", help=".gn (rule program) or .gns (system)")
+    s.add_argument("--author", default="compiler",
+                   help="who writes missing weights: compiler (rule modules only) | codex | claude-code | api | "
+                        "cmd:COMMAND")
+    s.add_argument("--model")
+    s.add_argument("--effort")
+    s.add_argument("--rounds", type=int, default=5, help="AI author: counterexample rounds per module")
+    s.add_argument("--net", action="append", metavar="[MODULE=]FILE.json", help="weights to use instead")
+    s.add_argument("--table", action="store_true", help="also weight tables (.gnt) + the fixed executor")
+    s.add_argument("-o", "--output", metavar="DIR", help="output directory (default build/NAME)")
+    s.add_argument("--limit", type=int, default=DEFAULT_LIMIT, help="max cases for exhaustive proofs")
+    s.add_argument("--time-limit", type=float, default=300.0, help="seconds per symbolic proof")
+    s.add_argument("--assert-limit", type=int, default=300_000, help="max cases per assert abstraction")
+    s.set_defaults(fn=cmd_build)
+
+    s = sub.add_parser("recheck", help="re-check a build certificate: hashes, proofs, regenerated outputs")
+    s.add_argument("cert", help="NAME.cert.json written by build")
+    s.set_defaults(fn=cmd_recheck)
 
     s = sub.add_parser("fix", help="counterexample loop: an AI writes weights until Ganglion proves them")
     s.add_argument("file", help=".gn (rule program) or .gns (system; give --module)")

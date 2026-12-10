@@ -422,6 +422,8 @@ NET_RULES = """Network format (Ganglion integer ReLU network):
 - bool outputs must be exactly 0 or 1, enum outputs exactly one-hot, int outputs the integer itself (no rounding).
 Useful exact building blocks on integers: step(x >= k) = relu(x-k+1) - relu(x-k); min(x,c) = x - relu(x-c);
 AND of 0/1 values a,b = relu(a+b-1); clamp(y,lo,hi) = lo + relu(y-lo) - relu(y-hi).
+Large networks: build the JSON with a short script you run (do not type long arrays by hand), and check the shapes
+before answering: every layer has len(b) == rows of W, and each W row has as many entries as the previous layer has units.
 Answer with ONLY one JSON object, no prose:
 {"inputs": [...], "outputs": [...], "layers": [{"W": [[...]], "b": [...], "relu": true}, ..., {"W": [[...]], "b": [...], "relu": false}]}"""
 
