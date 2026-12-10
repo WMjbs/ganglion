@@ -1,0 +1,21 @@
+{
+ "problem": "logic_l4_recipe",
+ "run": 2,
+ "proved": true,
+ "seconds": 382.9,
+ "neurons": 112,
+ "layers": 4,
+ "rounds": [
+  {
+   "n": 1,
+   "status": "proved",
+   "summary": "VERIFIED: matches the rules on all 36864 cases",
+   "neurons": 112,
+   "wrong_cases": 0,
+   "space": 36864,
+   "tools": "",
+   "author_seconds": 382.0,
+   "error": ""
+  }
+ ]
+}

@@ -232,7 +232,8 @@ class ProgramTarget(Target):
         return ("The network must compute EXACTLY what these rules compute, for every combination of inputs and "
                 "states in their declared ranges (first rule whose condition holds fires; outputs it does not set "
                 "take their default; states it does not set keep their value; int assignments saturate at the "
-                "declared range" + (DIVISION_NOTE if SPEC_DIVISION else "") + "):\n\n" + src)
+                "declared range" + (DIVISION_NOTE if SPEC_DIVISION else "") + "):\n\n" + src
+                + (RECIPE if SPEC_RECIPE else ""))
 
     def check(self, net: Network, max_examples: int = 8) -> Check:
         return _check_rules(self.prog, net, max_examples)
@@ -243,6 +244,29 @@ class ProgramTarget(Target):
 # wrong.  False reproduces the prompt of the first ladder run.
 SPEC_DIVISION = True
 DIVISION_NOTE = "; a / d is floor division, rounding toward minus infinity also for negatives: (-5) / 3 = -2"
+
+# A construction for rule programs that makes enum outputs one-hot by design (the remaining failure of the ladder:
+# docs/design.md 6.8).  With it: 0 semantic errors on enums/ranges in 10 runs (before: 3 runs of 6), all 10 runs
+# proved; but 2 shape errors (array lengths) on the 64-rule problem.  False reproduces the earlier prompts.
+SPEC_RECIPE = True
+RECIPE = """
+
+A construction that always works (use it, or anything else that is exact):
+1. c_i = a 0/1 unit for the condition of rule i (comparisons on integers: step(x >= k) = relu(x-k+1) - relu(x-k);
+   AND of 0/1 units: relu(a+b+...-(n-1)); OR: 1 - AND of the negations; NOT a = 1 - a).
+2. f_i = 1 exactly when rule i is the FIRST true rule: f_i = relu(c_i - c_1 - ... - c_(i-1)).
+   f_none = 1 - (f_1 + ... + f_n) is 1 when no rule fires (for an else rule, f_else = f_none).
+   Exactly one of f_1..f_n, f_none is 1 for every input.
+3. Enum output (or next state) X, unit X=v: the sum over ALL f_j (including f_none) of
+   - f_j, if rule j sets X to the constant v;
+   - f_j, if rule j does not set X and the default of output X is v;
+   - relu(f_j + [X=v now] - 1), if rule j does not set state X (it keeps its value).
+   Every f_j lands in exactly one value of X, so X is one-hot by construction.  Check that for each enum.
+4. Int output Y = sum over j of gate(f_j, y_j), y_j = what rule j assigns (or the default / current value),
+   with y_j in [lo..hi]: gate(f, y) = relu(y - lo - (hi-lo)*(1-f)) + lo*f  (= y when f = 1, 0 when f = 0);
+   then saturate to the declared range: clamp(y, lo, hi).
+   Bool outputs are 0/1 ints: the same gate with lo=0, hi=1 is relu(f + y - 1).
+Carry units that a later layer needs forward with relu(x) (x >= 0) or relu(x) - relu(-x)."""
 
 SYMBOLIC_SECONDS = 300.0  # time limit of one symbolic proof (per stage); `ganglion fix --proof-seconds`
 MAX_BITS = 60  # the symbolic verifier works with bounds below 2^60

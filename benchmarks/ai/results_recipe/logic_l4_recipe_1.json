@@ -1,0 +1,43 @@
+{
+ "problem": "logic_l4_recipe",
+ "run": 1,
+ "proved": true,
+ "seconds": 1413.8,
+ "neurons": 113,
+ "layers": 4,
+ "rounds": [
+  {
+   "n": 1,
+   "status": "wrong",
+   "summary": "wrong on 2385 of 36864 cases",
+   "neurons": 146,
+   "wrong_cases": 2385,
+   "space": 36864,
+   "tools": "",
+   "author_seconds": 458.3,
+   "error": ""
+  },
+  {
+   "n": 2,
+   "status": "wrong",
+   "summary": "wrong on 273 of 36864 cases",
+   "neurons": 112,
+   "wrong_cases": 273,
+   "space": 36864,
+   "tools": "",
+   "author_seconds": 411.7,
+   "error": ""
+  },
+  {
+   "n": 3,
+   "status": "proved",
+   "summary": "VERIFIED: matches the rules on all 36864 cases",
+   "neurons": 113,
+   "wrong_cases": 0,
+   "space": 36864,
+   "tools": "",
+   "author_seconds": 540.9,
+   "error": ""
+  }
+ ]
+}

@@ -1,0 +1,47 @@
+{
+ "logic_l3_recipe": {
+  "file": "benchmarks/ai/ladder/logic_l3.gn",
+  "kind": "logic level 3 + construction",
+  "space": 17280,
+  "rules": 16,
+  "live_rules": 0.88,
+  "division_note": true,
+  "recipe": true
+ },
+ "logic_l4_recipe": {
+  "file": "benchmarks/ai/ladder/logic_l4.gn",
+  "kind": "logic level 4 + construction",
+  "space": 36864,
+  "rules": 33,
+  "live_rules": 0.91,
+  "division_note": true,
+  "recipe": true
+ },
+ "logic_l5_recipe": {
+  "file": "benchmarks/ai/ladder/logic_l5.gn",
+  "kind": "logic level 5 + construction",
+  "space": 432000,
+  "rules": 64,
+  "live_rules": 0.7,
+  "division_note": true,
+  "recipe": true
+ },
+ "arith_l4_recipe": {
+  "file": "benchmarks/ai/ladder/arith_l4.gn",
+  "kind": "arith level 4 + construction",
+  "space": 215306,
+  "rules": 9,
+  "live_rules": 0.78,
+  "division_note": true,
+  "recipe": true
+ },
+ "trap_default_recipe": {
+  "file": "benchmarks/ai/ladder/followup/trap_default.gn",
+  "kind": "trap default (no comment) + construction",
+  "space": 900,
+  "rules": 4,
+  "live_rules": 1.0,
+  "division_note": true,
+  "recipe": true
+ }
+}

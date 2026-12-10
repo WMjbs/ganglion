@@ -269,6 +269,24 @@ def followup():
     print("\n".join(index))
 
 
+def recipe():
+    """Recipe set (ladder/recipe.json): the problems whose wrong answers were not one-hot or out of range, and
+    arith_l4 as a control, with the first-rule construction (fixloop.RECIPE) in the prompt; floor division stated."""
+    with open(os.path.join(OUT, "index.json"), encoding="utf-8") as f:
+        base = json.load(f)
+    with open(os.path.join(OUT, "followup.json"), encoding="utf-8") as f:
+        fol = json.load(f)
+    index = {}
+    for name in ("logic_l3", "logic_l4", "logic_l5", "arith_l4"):
+        index[name + "_recipe"] = {**base[name], "kind": base[name]["kind"] + " + construction",
+                                   "division_note": True, "recipe": True}
+    index["trap_default_recipe"] = {**fol["trap_default_bare"], "kind": "trap default (no comment) + construction",
+                                    "division_note": True, "recipe": True}
+    with open(os.path.join(OUT, "recipe.json"), "w", encoding="utf-8") as f:
+        json.dump(index, f, indent=1)
+    print("\n".join(index))
+
+
 if __name__ == "__main__":
     import sys
-    followup() if "--followup" in sys.argv else main()
+    recipe() if "--recipe" in sys.argv else followup() if "--followup" in sys.argv else main()

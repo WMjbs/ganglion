@@ -30,7 +30,11 @@ PROBLEMS = {  # name -> (file, module or None, kind of problem)
 RUNS, ROUNDS, PROOF_SECONDS, PARALLEL = 3, 4, 300.0, 3
 RESULTS = os.path.join(HERE, "results")
 SET, REPORT, TITLE = "base", "RELIABILITY.md", "AI author reliability (Codex, from scratch)"
-DIVISION = {}  # problem -> state floor division in the prompt (follow-up set)
+FLAGS = {}  # problem -> its index entry: division_note / recipe = what the prompt states (ladder experiments)
+INDEXED = {  # set -> (index in ladder/, report, title)
+    "followup": ("followup.json", "LADDER_FOLLOWUP.md", "Difficulty ladder follow-up: hidden traps, stated division (Codex)"),
+    "recipe": ("recipe.json", "LADDER_RECIPE.md", "Difficulty ladder: a first-rule construction in the prompt (Codex)"),
+}
 
 
 def use_set(name: str) -> None:
@@ -42,20 +46,24 @@ def use_set(name: str) -> None:
         PROBLEMS = {n: (d["file"], None, d["kind"]) for n, d in idx.items()}
         RESULTS = os.path.join(HERE, "results_ladder")
         REPORT, TITLE, RUNS = "LADDER.md", "Difficulty ladder: where does the AI author go wrong? (Codex)", 2
-    if name == "followup":
-        with open(os.path.join(HERE, "ladder", "followup.json"), encoding="utf-8") as f:
+    if name in INDEXED:
+        index, REPORT, TITLE = INDEXED[name]
+        with open(os.path.join(HERE, "ladder", index), encoding="utf-8") as f:
             idx = json.load(f)
         PROBLEMS = {n: (d["file"], None, d["kind"]) for n, d in idx.items()}
-        DIVISION.update({n: d["division_note"] for n, d in idx.items()})
-        RESULTS = os.path.join(HERE, "results_followup")
-        REPORT, TITLE, RUNS = "LADDER_FOLLOWUP.md", "Difficulty ladder follow-up: hidden traps, stated division (Codex)", 2
+        FLAGS.update({n: d for n, d in idx.items()})
+        RESULTS = os.path.join(HERE, "results_" + name)
+        RUNS = 2
 
 
 def one(name: str, k: int) -> dict:
     from ganglion import fixloop as F
     F.SYMBOLIC_SECONDS = PROOF_SECONDS
-    if SET != "base":  # ladder experiments: the first run's prompt, unless the follow-up states division
-        F.SPEC_DIVISION = DIVISION.get(name, False)
+    if SET != "base":  # ladder experiments: the first run's prompt plus what the index entry states
+        F.SPEC_DIVISION = FLAGS.get(name, {}).get("division_note", False)
+        F.SPEC_RECIPE = FLAGS.get(name, {}).get("recipe", False)
+    else:  # the base set's recorded results predate both notes
+        F.SPEC_DIVISION = F.SPEC_RECIPE = False
     file, module, _ = PROBLEMS[name]
     path = os.path.join(ROOT, file)
     target = F.SystemTarget(path, module) if module else F.ProgramTarget(path)
@@ -92,7 +100,7 @@ def compiler_size(file, module):
 
 def ladder_table(rows) -> list:
     """Per problem: size of the problem and the first answer of every run (wrong: share of the cases it gets wrong)."""
-    with open(os.path.join(HERE, "ladder", "index.json" if SET == "ladder" else "followup.json"), encoding="utf-8") as f:
+    with open(os.path.join(HERE, "ladder", "index.json" if SET == "ladder" else INDEXED[SET][0]), encoding="utf-8") as f:
         idx = json.load(f)
     L = ["## By level", "", "| problem | rules (live) | cases | first answers | wrong rounds | ended proved |",
          "|---|---|---|---|---|---|"]
@@ -168,7 +176,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--one", nargs=2)
     ap.add_argument("--summary", action="store_true")
-    ap.add_argument("--set", default="base", choices=["base", "ladder", "followup"])
+    ap.add_argument("--set", default="base", choices=["base", "ladder", *INDEXED])
     a = ap.parse_args()
     use_set(a.set)
     os.makedirs(RESULTS, exist_ok=True)

@@ -1,0 +1,32 @@
+{
+ "problem": "logic_l5_recipe",
+ "run": 1,
+ "proved": true,
+ "seconds": 1298.1,
+ "neurons": 172,
+ "layers": 4,
+ "rounds": [
+  {
+   "n": 1,
+   "status": "invalid",
+   "summary": "invalid answer",
+   "neurons": 0,
+   "wrong_cases": 0,
+   "space": 0,
+   "tools": "",
+   "author_seconds": 656.2,
+   "error": "invalid answer: layer 2: W has 48 rows but b has 49"
+  },
+  {
+   "n": 2,
+   "status": "proved",
+   "summary": "VERIFIED: matches the rules on all 432000 cases",
+   "neurons": 172,
+   "wrong_cases": 0,
+   "space": 432000,
+   "tools": "",
+   "author_seconds": 626.8,
+   "error": ""
+  }
+ ]
+}
