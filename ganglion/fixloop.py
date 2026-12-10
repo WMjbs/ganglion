@@ -165,6 +165,13 @@ class Check:
     ok: bool
     summary: str  # one line
     failures: list = field(default_factory=list)  # human/AI-readable lines
+    status: str = ""  # "proved" | "wrong" (a counterexample) | "undecided" (no proof either way)
+    wrong_cases: int = 0  # exhaustive checks: how many cases differ
+    space: int = 0
+
+    def __post_init__(self):
+        if not self.status:
+            self.status = "proved" if self.ok else "wrong"
 
 
 def _type_text(t) -> str:
@@ -230,6 +237,7 @@ class ProgramTarget(Target):
         return _check_rules(self.prog, net, max_examples)
 
 
+SYMBOLIC_SECONDS = 300.0  # time limit of one symbolic proof (per stage); `ganglion fix --proof-seconds`
 MAX_BITS = 60  # the symbolic verifier works with bounds below 2^60
 
 
@@ -255,26 +263,28 @@ def _check_rules(prog, net, max_examples) -> Check:
     from .codec import fmt_assign
     from .symbolic import _space
     from .verify import DEFAULT_LIMIT, verify
+    wrong_cases = 0
     if _space(prog) <= DEFAULT_LIMIT:
         rep = verify(prog, net, max_examples=max_examples)
         exs, ok, summary = rep.examples, rep.ok and rep.exhaustive, rep.summary()
+        wrong_cases = rep.failures
         if not rep.ok:
             summary = f"wrong on {rep.failures} of {rep.space} cases"
     else:
         from .symbolic import symbolic_verify
-        sr = symbolic_verify(prog, net)
+        sr = symbolic_verify(prog, net, time_limit=SYMBOLIC_SECONDS)
         exs, ok, summary = ([sr.example] if sr.example else []), sr.ok, sr.summary()
         if not ok and not exs:  # undecided: say why, so the author can make the network easier to prove
-            return Check(False, summary, [f"the proof could not decide: {summary}.  Prefer smaller weights and "
+            return Check(False, summary, status="undecided", failures=[f"the proof could not decide: {summary}.  Prefer smaller weights and "
                                           f"fewer layers; hidden values with tight, obvious bounds are easier.  "
-                                          + _magnitude_hint(prog, net)])
+                                          + _magnitude_hint(prog, net)], space=_space(prog))
     lines = []
     for ce in exs:
         got = ce.got if isinstance(ce.got, str) else f"{fmt_assign(ce.got[0])} | next {fmt_assign(ce.got[1])}"
         lines.append(f"inputs [{fmt_assign(ce.inputs)}] state [{fmt_assign(ce.state)}]: "
                      f"rules give {fmt_assign(ce.expected[0])} | next {fmt_assign(ce.expected[1])}; "
                      f"your network gives {got}")
-    return Check(ok, summary, lines)
+    return Check(ok, summary, lines, wrong_cases=wrong_cases, space=_space(prog))
 
 
 class SystemTarget(Target):
@@ -330,13 +340,14 @@ class SystemTarget(Target):
             p = next(p for p in proofs if p.module == self.name)
             if not p.ok:
                 return Check(False, p.detail, [p.detail])
-        bad, lines = [], []
+        bad, lines, undecided = [], [], 0
         for a in self.sys.asserts:
             r = self.S.prove_assert(self.sys, a, max_examples=max_examples)
             if r.ok:
                 continue
             bad.append(a.name)
             if not r.example:
+                undecided += 1
                 lines.append(f"assert {a.name} ({a.text}): could not be decided ({r.note})")
                 continue
             for ex in r.example.get("all", [r.example]):
@@ -346,7 +357,8 @@ class SystemTarget(Target):
                          else "")
                 lines.append(f"assert {a.name} ({a.text}) fails: {_fmt(ex['property values'])}{where}")
         if bad:
-            return Check(False, f"asserts failing: {', '.join(bad)}", lines)
+            st = "undecided" if undecided == len(bad) else "wrong"
+            return Check(False, f"asserts failing: {', '.join(bad)}", lines, status=st)
         return Check(True, f"module proved, all {len(self.sys.asserts)} asserts proved", [])
 
 
@@ -391,6 +403,11 @@ class Round:
     neurons: int = 0
     seconds: float = 0.0
     error: str = ""
+    status: str = ""  # proved | wrong | undecided | invalid | author_error
+    wrong_cases: int = 0
+    space: int = 0
+    tools: str = ""  # tools the author used (Codex trace)
+    author_seconds: float = 0.0
 
 
 def build_prompt(target: Target, current: Network = None, history: list = None, last: Check = None,
@@ -436,10 +453,12 @@ def run_loop(target: Target, author, rounds: int = 5, start: Network = None, wor
             answer = author(prompt)
         except Exception as e:  # noqa: BLE001 - a failed call ends the loop, it is not the AI's fault
             log(f"round {n}: author failed: {e}")
-            history.append(Round(n, False, "author failed", error=str(e)))
+            history.append(Round(n, False, "author failed", error=str(e), status="author_error"))
             break
+        author_s = time.perf_counter() - t0
         with open(os.path.join(workdir, f"round{n}.answer.txt"), "w", encoding="utf-8") as f:
             f.write(answer)
+        tools = ""
         trace = getattr(author, "last_trace", None)
         if trace:
             with open(os.path.join(workdir, f"round{n}.trace.jsonl"), "w", encoding="utf-8") as f:
@@ -450,7 +469,8 @@ def run_loop(target: Target, author, rounds: int = 5, start: Network = None, wor
         try:
             net = target.network_from_text(answer)
         except (ValueError, KeyError, TypeError) as e:
-            r = Round(n, False, "invalid answer", seconds=time.perf_counter() - t0, error=f"invalid answer: {e}")
+            r = Round(n, False, "invalid answer", seconds=time.perf_counter() - t0, error=f"invalid answer: {e}",
+                      status="invalid", tools=tools, author_seconds=author_s)
             history.append(r)
             log(f"round {n}: {r.error}")
             note = f"Your previous answer could not be used: {e}.  Answer with one valid JSON object only."
@@ -459,16 +479,17 @@ def run_loop(target: Target, author, rounds: int = 5, start: Network = None, wor
         try:
             last = target.check(net)
         except Exception as e:  # noqa: BLE001 - a checker crash on these weights is a failed round, not the end
-            last = Check(False, f"checker failed: {type(e).__name__}",
+            last = Check(False, f"checker failed: {type(e).__name__}", status="undecided", failures=
                          [f"the checker could not handle these weights ({type(e).__name__}: {str(e)[:200]}); "
                           f"keep weights and hidden values small.  " + _magnitude_hint(target.prog, net)])
-        r = Round(n, last.ok, last.summary, net.neuron_count(), time.perf_counter() - t0)
+        r = Round(n, last.ok, last.summary, net.neuron_count(), time.perf_counter() - t0, status=last.status,
+                  wrong_cases=last.wrong_cases, space=last.space, tools=tools, author_seconds=author_s)
         history.append(r)
         log(f"round {n}: {net.neuron_count()} neurons, {'PROVED' if last.ok else 'FAILED'}: {last.summary}")
         for x in last.failures[:3]:
             log(f"    {x}")
         with open(os.path.join(workdir, "log.jsonl"), "a", encoding="utf-8") as f:
-            f.write(json.dumps({"round": n, "ok": last.ok, "summary": last.summary,
+            f.write(json.dumps({"round": n, "ok": last.ok, "status": last.status, "summary": last.summary,
                                 "neurons": net.neuron_count(), "failures": last.failures[:12]},
                                ensure_ascii=False) + "\n")
         if last.ok:

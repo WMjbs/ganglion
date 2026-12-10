@@ -1,0 +1,21 @@
+{
+ "problem": "cold_chain_handoff",
+ "run": 2,
+ "proved": true,
+ "seconds": 66.7,
+ "neurons": 7,
+ "layers": 2,
+ "rounds": [
+  {
+   "n": 1,
+   "status": "proved",
+   "summary": "VERIFIED: matches the rules on all 173166 cases",
+   "neurons": 7,
+   "wrong_cases": 0,
+   "space": 173166,
+   "tools": "",
+   "author_seconds": 64.0,
+   "error": ""
+  }
+ ]
+}

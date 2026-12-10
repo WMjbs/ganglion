@@ -114,18 +114,19 @@ class _Cycles:
             self.n += k[1]
 
 
-def run(prog, net=None, hybrid_parts=None, opt: str = "-O2", workdir: str = None, n: int = 2000) -> dict:
+def run(prog, net=None, hybrid_parts=None, opt: str = "-O2", workdir: str = None, n: int = 2000,
+        source: str = None, vecs=None) -> dict:
     from unicorn import UC_ARCH_ARM, UC_HOOK_CODE, UC_MODE_MCLASS, UC_MODE_THUMB, Uc
     from unicorn.arm_const import UC_ARM_REG_LR, UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_SP
 
     name = _cident(prog.name)
     t = io_type(prog)
     wide = t == "int64_t"
-    src = module_c(prog, net, name, hybrid_parts)
+    src = source or module_c(prog, net, name, hybrid_parts)
     d = workdir or tempfile.mkdtemp(prefix="gnmcu_")
     elf = build(src, d, opt=opt)
     syms = _symbols(elf)
-    X, Y = vectors(prog, n=n)
+    X, Y = vecs or vectors(prog, n=n)
     uc = Uc(UC_ARCH_ARM, UC_MODE_THUMB + UC_MODE_MCLASS)
     uc.mem_map(BASE, SIZE)
     for addr, data, memsz in _segments(elf):

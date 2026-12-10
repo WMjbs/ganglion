@@ -165,6 +165,18 @@ Claude가 손 설계에서 찾은 요령(억제 뉴런, bool을 큰 가중치로
   같은 문제 989 → **188뉴런**(증명 30~70초), 배송 요금 전체 범위판 644 → 173.
 - AI용 기계 판독 피드백: `python -m ganglion verify FILE.gn --net NET.json --json`
 
+## 시스템: AI가 가중치를 쓰고, Ganglion이 증명한다 (2026-12)
+- **신경절 연결** (`.gns`): 기능마다 작은 망(센서, 안전, 제어 …)을 두고 배선으로 묶는다.
+  `python -m ganglion system prove examples/reflex/reflex.gns`는 모듈마다 증명하고, 시스템 `assert`도 증명한다.
+- **열린 모듈**: 규칙 없이 입출력 타입만 있는 모듈(뇌)이다. AI가 가중치를 쓰고, 출력은 정확한 클램프로 타입 안에 묶인다.
+  안전 assert는 "**그 모듈의 아무 가중치에서나**" 증명된다.
+- **반례 고리**: `python -m ganglion fix FILE.gn`은 Codex가 가중치를 쓰고 Ganglion이 증명하는 과정을 반복한다.
+  Codex 18회 실행의 첫 답 15개가 증명됐다. 틀린 답은 0개, 판정 불가 3개는 2라운드에 증명됐다([benchmarks/ai/RELIABILITY.md](benchmarks/ai/RELIABILITY.md)).
+- **가중치 표 + 고정 실행기**: `python -m ganglion system table SYS.gns -o DIR`은 증명된 모듈만 `.gnt` 표로 쓰고,
+  [runtime/gn_exec.c](runtime/gn_exec.c)(검사하는 실행기, 입력과 무관한 시간)로 도는 C를 쓴다.
+  한 번 빌드한 바이너리에 뇌 표만 바꿔 끼운다. 무작위 표를 넣어도 안전 assert는 깨지지 않았다([examples/reflex/swap.py](examples/reflex/swap.py)).
+  Cortex-M0+에서는 구운 망보다 9~29배 느리다. 이것이 교체 가능성의 비용이다([docs/design.md §6.7](docs/design.md)).
+
 ## 문서
 - [docs/research.md](docs/research.md) — 기존 연구 현황과 이 프로젝트가 노리는 빈자리
 - [docs/spec.md](docs/spec.md) — 명세: 규칙 언어, 망·보조정리 형식, 컴파일 한도, 검증 방법과 신뢰 기반

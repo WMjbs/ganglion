@@ -1,0 +1,21 @@
+{
+ "problem": "stock_reservation",
+ "run": 2,
+ "proved": true,
+ "seconds": 91.8,
+ "neurons": 17,
+ "layers": 3,
+ "rounds": [
+  {
+   "n": 1,
+   "status": "proved",
+   "summary": "VERIFIED: matches the rules on all 44100 cases",
+   "neurons": 17,
+   "wrong_cases": 0,
+   "space": 44100,
+   "tools": "",
+   "author_seconds": 90.9,
+   "error": ""
+  }
+ ]
+}

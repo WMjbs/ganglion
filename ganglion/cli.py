@@ -406,6 +406,29 @@ def cmd_system(args) -> int:
                     if r.note:
                         print(f"              ({r.note})")
         return 0 if ok else 1
+    if args.action == "table":
+        # tables only for modules proved equal to their rules (open modules: their clamp is in the C code)
+        proofs = S.prove(s, nets, limit=args.limit, time_limit=args.time_limit)
+        bad = [p.module for p in proofs if not p.ok]
+        if bad:
+            print(f"NOT PROVED: {', '.join(bad)} - no tables written (run 'system prove' for details)")
+            return 1
+        out = args.output or f"{s.name}_tables"
+        os.makedirs(out, exist_ok=True)
+        import shutil
+        for f in ("gn_exec.h", "gn_exec.c"):
+            shutil.copy(os.path.join(S.RUNTIME, f), os.path.join(out, f))
+        src = os.path.join(out, f"{s.name}.c")
+        with open(src, "w", encoding="utf-8") as f:
+            f.write(S.system_c(s, nets, hybrid=args.hybrid, with_main=args.main, table=True))
+        print(f"wrote {src} (+ gn_exec.c/.h): build once, load the logic with {s.name}_load(module, buf, len)")
+        for m, data in S.module_tables(s, nets).items():
+            p = os.path.join(out, f"{m}.gnt")
+            with open(p, "wb") as f:
+                f.write(data)
+            kind = "open, clamped in C" if s.modules[m].open else "proved"
+            print(f"wrote {p}  {len(data):>6} bytes  ({kind})")
+        return 0
     if args.action == "export":
         code = S.system_c(s, nets, hybrid=args.hybrid, with_main=args.main)
         if args.output:
@@ -462,6 +485,7 @@ def cmd_fix(args) -> int:
         target = F.ProgramTarget(args.file)
         start = None if args.fresh or not args.start else Network.load(args.start)
     start = start or None
+    F.SYMBOLIC_SECONDS = args.proof_seconds
     author = F.make_author(args.author, args.model, args.effort)
     print(f"fix {target.name} (kind {target.kind}) with {author.label}, up to {args.rounds} rounds")
     workdir = args.workdir or os.path.join("fix_runs", f"{target.name}_{time.strftime('%Y%m%d_%H%M%S')}")
@@ -540,8 +564,9 @@ def main(argv=None) -> int:
     s.add_argument("--show", type=int, default=5, help="prune log lines to show")
     s.set_defaults(fn=cmd_shrink)
 
-    s = sub.add_parser("system", help="ganglia wired together (.gns): check, prove, run, export")
-    s.add_argument("action", choices=["check", "prove", "run", "export"])
+    s = sub.add_parser("system", help="ganglia wired together (.gns): check, prove, run, export, table")
+    s.add_argument("action", choices=["check", "prove", "run", "export", "table"],
+                   help="table: prove the modules, then write C for the fixed executor + one .gnt per module (-o DIR)")
     s.add_argument("file")
     s.add_argument("steps", nargs="*", help='run: one argument per tick, e.g. "adc=150,setpoint=22"')
     s.add_argument("--scenario", help="run: file with one tick per line ('line * N' repeats)")
@@ -572,6 +597,7 @@ def main(argv=None) -> int:
     s.add_argument("--net", action="append", metavar="MODULE=FILE.json", help=".gns: weights to use")
     s.add_argument("--workdir", help="where to log every round (default fix_runs/NAME_TIME)")
     s.add_argument("-o", "--output", help="save the proved weights here")
+    s.add_argument("--proof-seconds", type=float, default=300.0, help="time limit of one symbolic proof")
     s.set_defaults(fn=cmd_fix)
 
     args = p.parse_args(argv)

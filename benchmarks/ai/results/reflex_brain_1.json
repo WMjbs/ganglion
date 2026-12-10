@@ -1,0 +1,21 @@
+{
+ "problem": "reflex_brain",
+ "run": 1,
+ "proved": true,
+ "seconds": 11.4,
+ "neurons": 2,
+ "layers": 1,
+ "rounds": [
+  {
+   "n": 1,
+   "status": "proved",
+   "summary": "module proved, all 5 asserts proved",
+   "neurons": 2,
+   "wrong_cases": 0,
+   "space": 0,
+   "tools": "",
+   "author_seconds": 9.5,
+   "error": ""
+  }
+ ]
+}

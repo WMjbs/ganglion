@@ -1,0 +1,21 @@
+{
+ "problem": "parking",
+ "run": 2,
+ "proved": true,
+ "seconds": 42.4,
+ "neurons": 7,
+ "layers": 1,
+ "rounds": [
+  {
+   "n": 1,
+   "status": "proved",
+   "summary": "VERIFIED: matches the rules on all 1764 cases",
+   "neurons": 7,
+   "wrong_cases": 0,
+   "space": 1764,
+   "tools": "",
+   "author_seconds": 42.3,
+   "error": ""
+  }
+ ]
+}

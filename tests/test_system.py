@@ -241,5 +241,89 @@ class TestOpenModulesAndAsserts(unittest.TestCase):
         self.assertEqual(rule_rows, want)
 
 
+class TestTableBuild(unittest.TestCase):
+    """One C build, logic loaded as weight tables at run time: swap the brain without rebuilding."""
+
+    @classmethod
+    def setUpClass(cls):
+        from ganglion.network import Network
+        from ganglion.table import to_table
+        cls.to_table, cls.Network = staticmethod(to_table), Network
+        cls.tmp = tempfile.mkdtemp()
+        cls.s = S.parse_system(REFLEX)
+        cls.nets = S.compile_modules(cls.s)
+        cls.exe = S.build_c(cls.s, cls.nets, gcc=HOST_GCC, table=True, workdir=cls.tmp)
+        cls.paths = {}
+        for m, b in S.module_tables(cls.s, cls.nets).items():
+            cls.paths[m] = cls._put(f"{m}.gnt", b)
+        rng = random.Random(5)
+        cls.ticks = [{"adc": rng.randint(0, 255), "setpoint": rng.randint(15, 30), "reset": rng.random() < .1}
+                     for _ in range(300)]
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.tmp, ignore_errors=True)
+
+    @classmethod
+    def _put(cls, name, data):
+        p = os.path.join(cls.tmp, name)
+        with open(p, "wb") as f:
+            f.write(data)
+        return p
+
+    def _want(self, s):
+        st, want = S.initial_states(s), []
+        for e in self.ticks:
+            o, st, _ = S.tick(s, S.rules_engine(s), e, st)
+            want.append(S.encode_system_outputs(s, o))
+        return want
+
+    def test_tables_equal_rules(self):
+        net_rows, rule_rows = S.run_exe(self.s, self.exe, self.ticks, self.paths)
+        want = self._want(self.s)
+        self.assertEqual(net_rows, want)
+        self.assertEqual(rule_rows, want)
+
+    def test_swap_brain_without_rebuild(self):
+        for name in ("brain_bad.json", "brain_codex.json"):
+            src = os.path.join(ROOT, "examples", "reflex", name)
+            p = self._put(name + ".gnt", self.to_table(self.Network.load(src)))
+            net_rows, _ = S.run_exe(self.s, self.exe, self.ticks, {**self.paths, "brain": p})
+            # the same as a system built with that brain baked in
+            self.assertEqual(net_rows, self._want(S.parse_system(REFLEX, nets={"brain": src})), name)
+
+    def test_any_brain_table_keeps_safety(self):
+        """Random tables - huge weights, overflowing sums, any shape - cannot break the asserts proved for ANY
+        weights: the clamp is in the fixed C code, not in the table."""
+        rng = random.Random(6)
+        for i in range(25):
+            big = rng.choice([9, 10 ** 6, 2 ** 40, 2 ** 62])
+            widths = [2] + [rng.randint(1, 12) for _ in range(rng.randint(0, 3))] + [1]
+            layers = [{"W": [[rng.randint(-big, big) for _ in range(a)] for _ in range(b)],
+                       "b": [rng.randint(-big, big) for _ in range(b)], "relu": k < len(widths) - 2}
+                      for k, (a, b) in enumerate(zip(widths, widths[1:]))]
+            net = self.Network.from_dict({"format": "ganglion-net/0.1", "inputs": ["temp", "setpoint"],
+                                          "outputs": ["power"], "layers": layers})
+            p = self._put(f"rand{i}.gnt", self.to_table(net, elem=8))
+            net_rows, _ = S.run_exe(self.s, self.exe, self.ticks, {**self.paths, "brain": p})
+            for e, row in zip(self.ticks, net_rows):
+                o = S.decode_system_outputs(self.s, row)  # every output inside its type
+                env = {**e, **o}
+                for a in self.s.asserts:
+                    if a.name in SAFETY:
+                        self.assertTrue(S.eval_cond(a.cond, env), (i, a.name, env))
+
+    def test_wrong_tables_refused(self):
+        with self.assertRaisesRegex(RuntimeError, "REFUSED brain -10"):  # a sensor table in the brain slot
+            S.run_exe(self.s, self.exe, self.ticks[:3], {**self.paths, "brain": self.paths["sensor"]})
+        with open(self.paths["gate"], "rb") as f:
+            bad = bytearray(f.read())
+        bad[30] ^= 1
+        with self.assertRaisesRegex(RuntimeError, "REFUSED gate -6"):  # corrupt: CRC
+            S.run_exe(self.s, self.exe, self.ticks[:3], {**self.paths, "gate": self._put("bad.gnt", bytes(bad))})
+        with self.assertRaisesRegex(RuntimeError, "REFUSED nosuch -20"):
+            S.run_exe(self.s, self.exe, self.ticks[:3], {"nosuch": self.paths["gate"]})
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -1,0 +1,32 @@
+{
+ "problem": "invoice_late_interest",
+ "run": 1,
+ "proved": true,
+ "seconds": 726.7,
+ "neurons": 136,
+ "layers": 27,
+ "rounds": [
+  {
+   "n": 1,
+   "status": "undecided",
+   "summary": "UNKNOWN (symbolic): solver stopped without an answer (time limit while bounding hidden units (layer 16), 300.4s)",
+   "neurons": 117,
+   "wrong_cases": 0,
+   "space": 1510000151,
+   "tools": "",
+   "author_seconds": 128.5,
+   "error": ""
+  },
+  {
+   "n": 2,
+   "status": "proved",
+   "summary": "VERIFIED (symbolic): no input among all 1510000151 cases makes the network differ from the rules - CP-SAT proof, 121.1s; 159 claims guessed from samples; 67 claims proved, 0 dropped; every 'no input' confirmed by Z3 (112, 99.1s)",
+   "neurons": 136,
+   "wrong_cases": 0,
+   "space": 1510000151,
+   "tools": "",
+   "author_seconds": 176.7,
+   "error": ""
+  }
+ ]
+}

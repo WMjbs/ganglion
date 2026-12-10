@@ -1,0 +1,21 @@
+{
+ "problem": "stage_lighting",
+ "run": 3,
+ "proved": true,
+ "seconds": 162.7,
+ "neurons": 19,
+ "layers": 1,
+ "rounds": [
+  {
+   "n": 1,
+   "status": "proved",
+   "summary": "VERIFIED: matches the rules on all 11520 cases",
+   "neurons": 19,
+   "wrong_cases": 0,
+   "space": 11520,
+   "tools": "",
+   "author_seconds": 162.5,
+   "error": ""
+  }
+ ]
+}
