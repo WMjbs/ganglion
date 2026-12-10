@@ -45,8 +45,9 @@
 >
 > The working loop is: *give a new problem → an AI beats the compiler by hand → turn the trick into a general
 > rewrite rule → the compiler catches up.* New problems, smaller hand designs and new rules are all welcome.
-> Quick start: `pip install numpy ortools z3-solver`, then `python -m ganglion verify examples/ev_charger.gn`
-> and `python -m unittest discover -s tests`.
+> Quick start: `pip install "ganglion[symbolic] @ git+https://github.com/WMjbs/ganglion"`, then
+> `ganglion build examples/quickstart/fan.gn` (rules -> proved C + a certificate; `--author codex` lets an AI write
+> the weights) and `ganglion recheck build/fan/fan.cert.json` - see "5분 따라 하기" below.
 
 **문제를 주면 AI가 신경망의 크기를 정하고 가중치를 만들어, 그 신경망이 원래 로직대로 동작하게 하는 프로젝트.**
 학습(gradient descent) 없이 가중치를 만들고, 결과가 원래 로직과 **정확히 같은지 검증**까지 한다.
@@ -58,6 +59,60 @@
 ```
 
 대상: 조건문이 이어지는 로직, "신호가 오면 어떤 동작" 같은 상태 기계/제어 로직처럼 **정답이 분명한 문제**.
+
+## 5분 따라 하기
+
+**1. 설치** (Python 3.10+, C 예제에는 gcc)
+```bash
+pip install "ganglion[symbolic] @ git+https://github.com/WMjbs/ganglion"
+```
+- `[symbolic]`은 OR-Tools와 Z3다. 경우의 수가 10⁶을 넘는 규칙을 증명할 때 필요하다.
+- 작은 규칙만 쓴다면 `[symbolic]`을 빼도 된다(numpy만 필요). 이때 큰 규칙을 빌드하면 무엇을 설치하라고 알려 준다.
+
+**2. 규칙 쓰기**: [examples/quickstart/fan.gn](examples/quickstart/fan.gn)
+```gn
+ganglion fan
+
+input  temp   : int[0..100]
+input  reset  : bool
+state  locked : bool = false
+output speed  : {off, low, high} = off
+output alarm  : bool = false
+
+rule reset               -> locked = false
+rule locked || temp > 90 -> locked = true, speed = high, alarm = true
+rule temp >= 60          -> speed = high
+rule temp >= 40          -> speed = low
+```
+- 규칙은 위에서부터 보고, **처음 참인 규칙 하나만** 발동한다.
+- 그 규칙이 정하지 않은 출력은 기본값이 되고, 상태는 그대로 유지된다.
+
+**3. 빌드**: 가중치 → 증명 → C
+```bash
+ganglion build fan.gn -o build/fan
+#   exhaustive: VERIFIED: matches the rules on all 404 cases
+#   PROVED: fan - certificate build/fan/fan.cert.json
+```
+- `build/fan/fan.h`에 벡터 배치가 적혀 있다.
+  - 입력 `x[3]` = temp, reset, locked
+  - 출력 `y[5]` = speed=off, speed=low, speed=high, alarm, locked'
+- 상태(locked)는 입력 끝에 넣고, 출력 끝에서 다음 값을 받는다.
+
+**4. C에서 쓰기**: [examples/quickstart/main.c](examples/quickstart/main.c)
+```bash
+gcc -std=c99 -I build/fan main.c build/fan/fan.c -o demo && ./demo
+# temp  95 reset 0 -> speed high alarm 1 locked 1  (rules agree)
+# temp  50 reset 0 -> speed high alarm 1 locked 1  (rules agree)   <- 잠김 유지
+# temp  50 reset 1 -> speed off alarm 0 locked 0  (rules agree)    <- 리셋 규칙만 발동, speed는 기본값
+```
+- `fan_net`은 증명된 망, `fan_rules`는 같은 규칙의 if/else다.
+
+**5. AI에게 가중치 맡기기, 다시 확인하기**
+```bash
+ganglion build fan.gn --author codex -o build/fan_ai   # Codex CLI (claude-code, api, cmd:명령 도 가능)
+ganglion recheck build/fan_ai/fan.cert.json             # 해시, 증명, 출력 재생성까지 처음부터
+```
+- AI가 쓴 가중치는 증명될 때까지 반례를 받아 고친다. 증명되지 않으면 아무것도 나오지 않는다.
 
 ## 한 번에: `build` (규칙 → 증명된 C + 증명 기록)
 ```bash
@@ -196,7 +251,7 @@ Claude가 손 설계에서 찾은 요령(억제 뉴런, bool을 큰 가중치로
 - **반례 고리**: `python -m ganglion fix FILE.gn`은 Codex가 가중치를 쓰고 Ganglion이 증명하는 과정을 반복한다.
   Codex 18회 실행의 첫 답 15개가 증명됐다. 틀린 답은 0개, 판정 불가 3개는 2라운드에 증명됐다([benchmarks/ai/RELIABILITY.md](benchmarks/ai/RELIABILITY.md)).
 - **가중치 표 + 고정 실행기**: `python -m ganglion system table SYS.gns -o DIR`은 증명된 모듈만 `.gnt` 표로 쓰고,
-  [runtime/gn_exec.c](runtime/gn_exec.c)(검사하는 실행기, 입력과 무관한 시간)로 도는 C를 쓴다.
+  [ganglion/runtime/gn_exec.c](ganglion/runtime/gn_exec.c)(검사하는 실행기, 입력과 무관한 시간)로 도는 C를 쓴다.
   한 번 빌드한 바이너리에 뇌 표만 바꿔 끼운다. 무작위 표를 넣어도 안전 assert는 깨지지 않았다([examples/reflex/swap.py](examples/reflex/swap.py)).
   Cortex-M0+에서는 구운 망보다 9~29배 느리다. 이것이 교체 가능성의 비용이다([docs/design.md §6.7](docs/design.md)).
 

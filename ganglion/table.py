@@ -1,6 +1,6 @@
-"""Weight tables (.gnt): a network as data for the fixed executor (runtime/gn_exec.c).
+"""Weight tables (.gnt): a network as data for the fixed executor (ganglion/runtime/gn_exec.c).
 
-The layout is described in runtime/gn_exec.h.  `to_table` refuses a network the executor could not run exactly:
+The layout is described in ganglion/runtime/gn_exec.h.  `to_table` refuses a network the executor could not run exactly:
 every weight must fit the element size, and (where it can be shown) every unit's value must fit int64, the
 executor's word.  The interface hash ties a table to its module's unit labels, so a table for one module cannot be
 loaded into another module's slot."""

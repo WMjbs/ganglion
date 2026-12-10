@@ -18,7 +18,7 @@ from ganglion.optimize import compile_best  # noqa: E402
 from ganglion.parser import parse_file  # noqa: E402
 from ganglion.table import best_table, c_array, to_table  # noqa: E402
 
-RT = os.path.join(G, "runtime")
+RT = os.path.join(G, "ganglion", "runtime")
 
 
 def table_source(prog, net, table: bytes) -> str:

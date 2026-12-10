@@ -13,7 +13,7 @@ from ganglion.network import Layer, Network
 from ganglion.parser import parse_file
 
 ROOT = os.path.join(os.path.dirname(__file__), "..")
-RT = os.path.join(ROOT, "runtime")
+RT = os.path.join(ROOT, "ganglion", "runtime")
 HOST_GCC = os.environ.get("GANGLION_GCC") or shutil.which("gcc") or r"D:/develop/HW/RP2040/Tools/mingw32/bin/gcc.exe"
 HAVE_GCC = os.path.exists(HOST_GCC) or shutil.which(HOST_GCC) is not None
 

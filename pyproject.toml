@@ -2,6 +2,7 @@
 name = "ganglion"
 version = "0.1.0"
 description = "Turn rule programs into exact, verified integer ReLU networks"
+readme = "README.md"
 requires-python = ">=3.10"
 license = {text = "MIT"}
 dependencies = ["numpy>=1.24"]
@@ -10,6 +11,7 @@ dependencies = ["numpy>=1.24"]
 shrink = ["ortools>=9.10"]  # exact size search (CP-SAT)
 symbolic = ["ortools>=9.10", "z3-solver>=4.12"]  # symbolic proofs: CP-SAT, every INFEASIBLE re-checked by Z3
 mcu = ["unicorn>=2.0", "capstone>=5.0", "pyelftools>=0.29"]  # emulated Cortex-M0+ timing (mcubench.py)
+all = ["ortools>=9.10", "z3-solver>=4.12"]
 
 [project.scripts]
 ganglion = "ganglion.cli:main"
@@ -20,3 +22,6 @@ build-backend = "setuptools.build_meta"
 
 [tool.setuptools]
 packages = ["ganglion"]
+
+[tool.setuptools.package-data]
+ganglion = ["runtime/*.c", "runtime/*.h"]  # the fixed table executor, copied next to built C (build --table)

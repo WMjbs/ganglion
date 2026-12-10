@@ -511,8 +511,12 @@ def cmd_build(args) -> int:
 
 
 def cmd_recheck(args) -> int:
-    from .build import recheck
-    return 0 if recheck(args.cert) else 1
+    from .build import BuildError, recheck
+    try:
+        return 0 if recheck(args.cert) else 1
+    except BuildError as e:
+        print(str(e))
+        return 1
 
 
 def main(argv=None) -> int:

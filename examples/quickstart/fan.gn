@@ -1,0 +1,13 @@
+// 5분 따라 하기: 온도로 팬 속도를 정하고, 과열되면 잠근다 (리셋 전까지).
+ganglion fan
+
+input  temp   : int[0..100]
+input  reset  : bool
+state  locked : bool = false
+output speed  : {off, low, high} = off
+output alarm  : bool = false
+
+rule reset               -> locked = false
+rule locked || temp > 90 -> locked = true, speed = high, alarm = true
+rule temp >= 60          -> speed = high
+rule temp >= 40          -> speed = low

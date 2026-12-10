@@ -645,7 +645,7 @@ def system_c(s: System, nets: dict, hybrid: bool = False, with_main: bool = Fals
     State: one struct per system, each module's state units in codec order.
 
     table=True: `{sys}_step_net` runs every module from a weight table (.gnt) through the fixed executor
-    (runtime/gn_exec.c), loaded at run time with `{sys}_load(module, buf, len)` - logic swaps without a rebuild.
+    (ganglion/runtime/gn_exec.c), loaded at run time with `{sys}_load(module, buf, len)` - logic swaps without a rebuild.
     The load checks the table and its interface hash (a table only fits its own module's slot).  Open modules
     are clamped to their declared output types in this fixed code, not in the table, so the asserts proved
     "for ANY weights" hold for any table loaded into them.  A module with no table outputs zeros (clamped)."""
@@ -883,7 +883,7 @@ def encode_system_outputs(s: System, outs: dict) -> list:
     return vec
 
 
-RUNTIME = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "runtime")
+RUNTIME = os.path.join(os.path.dirname(os.path.abspath(__file__)), "runtime")  # package data
 
 
 def build_c(s: System, nets: dict, gcc: str = "gcc", hybrid: bool = False, table: bool = False,

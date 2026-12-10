@@ -69,6 +69,15 @@ def _runtime_files() -> dict:
     return out
 
 
+def _need_solvers(space: int, limit: int) -> None:
+    try:
+        import ortools  # noqa: F401
+        import z3  # noqa: F401
+    except ImportError:
+        raise BuildError(f"{space:,} cases is more than --limit {limit:,}: the proof is symbolic and needs OR-Tools "
+                         f"and Z3:  pip install \"ganglion[symbolic]\"") from None
+
+
 # -- proofs -------------------------------------------------------------------------------------------------------
 
 def prove_rules(prog, net, limit: int, time_limit: float) -> dict:
@@ -81,6 +90,7 @@ def prove_rules(prog, net, limit: int, time_limit: float) -> dict:
         rep = verify(prog, net, limit=limit)
         ok, method, detail = rep.ok and rep.exhaustive, "exhaustive", rep.summary()
     else:
+        _need_solvers(space, limit)
         from .symbolic import symbolic_verify
         sr = symbolic_verify(prog, net, time_limit=time_limit)
         ok, method, detail = sr.ok, "symbolic", sr.summary()
@@ -90,6 +100,10 @@ def prove_rules(prog, net, limit: int, time_limit: float) -> dict:
 
 def _system_proofs(s, nets, limit, time_limit, assert_limit, log) -> tuple:
     from . import system as S
+    from .symbolic import _space
+    for m in s.order:
+        if not s.modules[m].open and _space(s.modules[m].prog) > limit:
+            _need_solvers(_space(s.modules[m].prog), limit)
     mods = {}
     for p in S.prove(s, nets, limit=limit, time_limit=time_limit):
         mods[p.module] = {"ok": p.ok, "method": p.method, "cases": p.space, "detail": p.detail,
@@ -216,6 +230,9 @@ def _build_program(args, log) -> str:
     out_dir = args.output or os.path.join("build", prog.name)
     log(f"build {prog.name} ({args.file})")
     _drop_cert(out_dir, prog.name)
+    from .symbolic import _space
+    if _space(prog) > args.limit:  # before any weights are written: say now what the proof will need
+        _need_solvers(_space(prog), args.limit)
     if args.net:
         if len(args.net) != 1 or "=" in args.net[0]:
             raise BuildError("a .gn takes one --net FILE.json")
@@ -261,6 +278,10 @@ def _build_system(args, log) -> str:
     wdir = os.path.join(out_dir, "weights")
     os.makedirs(wdir, exist_ok=True)
     _drop_cert(out_dir, s.name)
+    from .symbolic import _space
+    for m in s.order:
+        if not s.modules[m].open and _space(s.modules[m].prog) > args.limit:
+            _need_solvers(_space(s.modules[m].prog), args.limit)
     log(f"build system {s.name} ({args.file}): {len(s.modules)} modules")
     paths, info = {}, {}
     for m in s.order:  # given weights, and the compiler, first; the AI then sees the other modules' weights

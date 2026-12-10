@@ -859,7 +859,7 @@ output alarm = safety.trip
   문제가 커지면(일반 프로그래밍) 오류가 나올 것으로 보지만, 아직 측정하지 않았다.
 - 틀린 AI 가중치가 실제로 잡히는 경로는 이미 있다: brain_bad(반례로 no_overshoot 실패), 테스트의 무작위 가중치.
 
-### 6.7 가중치 표 + 고정 실행기 (2026-12-10, [runtime/gn_exec.c](../runtime/gn_exec.c), [table.py](../ganglion/table.py))
+### 6.7 가중치 표 + 고정 실행기 (2026-12-10, [ganglion/runtime/gn_exec.c](../ganglion/runtime/gn_exec.c), [table.py](../ganglion/table.py))
 §0의 "교체"를 실제 바이너리에서 보이는 단계다. 로직은 **데이터**(가중치 표 `.gnt`)이고, 기기에 들어가는 코드는 하나의 고정 실행기뿐이다.
 - 표 형식: 머리(`GNT1`, 버전, 원소 크기 4/8바이트, 층·입출력 수, 전체 길이, **인터페이스 해시**) + 층별 행렬·편향 + CRC-32.
 - 실행기(`gn_open`, `gn_run`, C 약 100줄):
@@ -1037,9 +1037,13 @@ v0.1("PC에서 남이 써 볼 수 있음")의 핵심. 지금까지 흩어져 있
   - C나 가중치를 한 글자만 바꿔도 NOT VALID.
   - 나쁜 뇌(brain_bad)는 assert no_overshoot에서 빌드가 거부된다.
   - [tests/test_build.py](../tests/test_build.py) 6개.
-- 남은 것(v0.1의 3번): pip 설치.
-  - `runtime/`(gn_exec.c/h)이 패키지 밖에 있어서, 설치본에서는 `--table`이 런타임 파일을 찾지 못한다. 패키지 데이터로 옮겨야 한다.
-  - README 5분 따라 하기.
+- **v0.1 마무리(3번, 같은 날)**: pip 설치.
+  - 실행기를 `ganglion/runtime/`으로 옮겨 패키지 데이터로 넣었다.
+  - 저장소 밖의 새 가상환경에서 휠을 설치해 확인했다.
+    - numpy만으로 `build --table`과 `recheck`가 된다.
+    - 경우가 10⁶을 넘는 규칙은 빌드를 시작하자마자 `pip install "ganglion[symbolic]"`을 안내한다(전에는 트레이스백).
+    - `[symbolic]` 설치 후 irrigation_fine(4억 경우)이 9초에 증명됐다.
+  - README "5분 따라 하기": [examples/quickstart](../examples/quickstart/)의 fan.gn → build → gcc → 망과 규칙이 모든 틱에서 같음.
 
 ---
 
