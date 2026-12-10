@@ -343,6 +343,72 @@ def cmd_prove(args) -> int:
     return 0 if rep.ok else 1
 
 
+def cmd_system(args) -> int:
+    from . import system as S
+    s = S.parse_system(args.file)
+    if args.action == "check":
+        print(f"system {s.name}: {len(s.modules)} modules, run order {' -> '.join(s.order)}")
+        for w in s.wires:
+            src = w.src[1] if w.src[0] is None else f"{w.src[0]}.{w.src[1]}"
+            print(f"  wire {src:<16} -> {w.dst[0]}.{w.dst[1]:<12} {s.source_type(w.src)}")
+        print("  all inputs wired, every wire's type fits, no wire cycle")
+        return 0
+    nets = S.compile_modules(s, plain=args.plain)
+    if args.action == "prove":
+        proofs = S.prove(s, nets, limit=args.limit, time_limit=args.time_limit)
+        for p in proofs:
+            print(f"  {p.module:<10} {p.neurons:>4} neurons  {p.method:<10} {p.space:>12,} cases  "
+                  f"{p.seconds:6.2f}s  {'PROVED' if p.ok else 'NOT PROVED'}  {p.detail}")
+        print(f"  wires: {len(s.wires)} checked, every source type fits its target (static)")
+        total = sum(p.space for p in proofs)
+        ok = all(p.ok for p in proofs)
+        print(f"{'PROVED' if ok else 'NOT PROVED'}: system {s.name} = its rules on every tick "
+              f"({total:,} module cases checked; the joint space is {S.joint_space(s):,})")
+        return 0 if ok else 1
+    if args.action == "export":
+        code = S.system_c(s, nets, hybrid=args.hybrid, with_main=args.main)
+        if args.output:
+            with open(args.output, "w", encoding="utf-8") as f:
+                f.write(code)
+            print(f"wrote {args.output}")
+        else:
+            print(code)
+        return 0
+    # run
+    if args.scenario:
+        with open(args.scenario, encoding="utf-8") as f:
+            ticks = S.read_scenario(s, f)
+    else:
+        ticks = S.read_scenario(s, args.steps or [""])
+    st_r, st_n = S.initial_states(s), S.initial_states(s)
+    ref, eng = S.rules_engine(s), S.net_engine(s, nets)
+    rows, all_ok = [], True
+    for i, ext in enumerate(ticks, 1):
+        out_r, st_r, mods = S.tick(s, ref, ext, st_r)
+        try:
+            out_n, st_n, _ = S.tick(s, eng, ext, st_n)
+            ok = out_n == out_r and st_n == st_r
+        except Exception as e:  # noqa: BLE001
+            out_n, ok = str(e), False
+        all_ok &= ok
+        rows.append(out_r)
+        if not args.quiet or not ok:
+            print(f"tick {i:>3}: {S.fmt_vals(ext)}")
+            if args.verbose:
+                for m in s.order:
+                    print(f"     {m:>8}: {S.fmt_vals(mods[m])}")
+            print(f"       -> {S.fmt_vals(out_r)}   network {'agrees' if ok else 'DISAGREES: ' + str(out_n)}")
+    if args.c:
+        net_rows, rule_rows = S.run_c(s, nets, ticks, gcc=args.gcc, hybrid=args.hybrid)
+        want = [S.encode_system_outputs(s, o) for o in rows]
+        c_ok = net_rows == want and rule_rows == want
+        all_ok &= c_ok
+        print(f"C build: network and if/else {'agree with the rules on all' if c_ok else 'DIFFER on some of'} "
+              f"{len(ticks)} ticks")
+    print(f"{len(ticks)} ticks, {'all agree' if all_ok else 'MISMATCH'}")
+    return 0 if all_ok else 1
+
+
 def main(argv=None) -> int:
     p = argparse.ArgumentParser(prog="ganglion", description="Compile rule programs into exact ReLU networks.")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -406,6 +472,23 @@ def main(argv=None) -> int:
     s.add_argument("--limit", type=int, default=DEFAULT_LIMIT, help="max cases for exhaustive checking")
     s.add_argument("--show", type=int, default=5, help="prune log lines to show")
     s.set_defaults(fn=cmd_shrink)
+
+    s = sub.add_parser("system", help="ganglia wired together (.gns): check, prove, run, export")
+    s.add_argument("action", choices=["check", "prove", "run", "export"])
+    s.add_argument("file")
+    s.add_argument("steps", nargs="*", help='run: one argument per tick, e.g. "adc=150,setpoint=22"')
+    s.add_argument("--scenario", help="run: file with one tick per line ('line * N' repeats)")
+    s.add_argument("--c", action="store_true", help="run: also build the C with gcc and compare")
+    s.add_argument("--gcc", default="gcc")
+    s.add_argument("-v", "--verbose", action="store_true", help="run: show every module's outputs")
+    s.add_argument("-q", "--quiet", action="store_true", help="run: print only mismatches")
+    s.add_argument("--hybrid", action="store_true", help="C: products/divisions native, the rest as network")
+    s.add_argument("--main", action="store_true", help="export: add a stdin/stdout main")
+    s.add_argument("-o", "--output")
+    s.add_argument("--plain", action="store_true", help="use the plain compiler")
+    s.add_argument("--limit", type=int, default=DEFAULT_LIMIT)
+    s.add_argument("--time-limit", type=float, default=300.0)
+    s.set_defaults(fn=cmd_system)
 
     args = p.parse_args(argv)
     try:

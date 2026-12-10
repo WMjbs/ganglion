@@ -1,0 +1,11 @@
+// 온도 센서 신경절: ADC 값 → 온도, 두 샘플 평균, 배선 고장 감지
+ganglion sensor
+
+input  adc   : int[0..255]          // 8비트 ADC (0.25도 단위, -10도부터)
+state  last  : int[0..255] = 120    // 직전 샘플
+output temp  : int[-10..53]         // 섭씨
+output fault : bool
+
+// 단선(0 근처)·단락(255 근처): 고장. 온도는 안전한 쪽(가장 뜨거움)으로 보고 직전 샘플을 유지한다.
+rule adc <= 2 || adc >= 253 -> fault = true, temp = 53
+else                        -> temp = (adc + last) / 8 - 10, last = adc

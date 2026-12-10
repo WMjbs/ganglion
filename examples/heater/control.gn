@@ -1,0 +1,14 @@
+// 제어 신경절: 설정 온도 ±1도 히스테리시스, 차단 신호가 오면 끄고 팬 최대
+ganglion control
+
+input  temp     : int[-10..53]
+input  setpoint : int[15..30]
+input  trip     : bool
+state  heating  : bool = false
+output heater   : bool
+output fan      : {off, low, high}
+
+rule trip                            -> heater = false, heating = false, fan = high
+rule temp < setpoint - 1             -> heater = true,  heating = true,  fan = low
+rule heating && temp < setpoint + 1  -> heater = true,  fan = low
+else                                 -> heater = false, heating = false, fan = off

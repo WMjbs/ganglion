@@ -1,0 +1,13 @@
+// 과열 반사 신경절: 뇌(제어)를 거치지 않고 바로 차단, 리셋 전까지 잠금
+ganglion safety
+
+input  temp    : int[-10..53]
+input  fault   : bool
+input  reset   : bool
+state  tripped : bool = false
+output trip    : bool
+
+rule fault || temp >= 45             -> trip = true,  tripped = true
+rule tripped && reset && temp < 35   -> trip = false, tripped = false
+rule tripped                         -> trip = true
+else                                 -> trip = false

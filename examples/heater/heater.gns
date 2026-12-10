@@ -1,0 +1,23 @@
+// 히터 제어기: 신경절 세 개를 배선한다.
+system heater
+
+use sensor
+use safety
+use control
+
+input  adc      : int[0..255]
+input  setpoint : int[15..30]
+input  reset    : bool
+
+wire adc          -> sensor.adc
+wire sensor.temp  -> safety.temp
+wire sensor.fault -> safety.fault
+wire reset        -> safety.reset
+wire sensor.temp  -> control.temp
+wire setpoint     -> control.setpoint
+wire safety.trip  -> control.trip
+
+output heater = control.heater
+output fan    = control.fan
+output alarm  = safety.trip
+output temp   = sensor.temp
