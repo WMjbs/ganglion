@@ -9,3 +9,4 @@ output here2 : bool = false
 rule at_floor && floor == 0 -> here0 = true
 rule at_floor && floor == 1 -> here1 = true
 rule at_floor && floor == 2 -> here2 = true
+

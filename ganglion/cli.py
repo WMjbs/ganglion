@@ -519,6 +519,12 @@ def cmd_recheck(args) -> int:
         return 1
 
 
+def cmd_loop(args) -> int:
+    from . import temporal as T
+    over = dict(item.split("=", 1) for item in args.net or [])
+    return 0 if T.check(args.file, nets=over) else 1
+
+
 def cmd_view(args) -> int:
     from .view import build_view
     nets = {}
@@ -638,6 +644,12 @@ def main(argv=None) -> int:
     s = sub.add_parser("recheck", help="re-check a build certificate: hashes, proofs, regenerated outputs")
     s.add_argument("cert", help="NAME.cert.json written by build")
     s.set_defaults(fn=cmd_recheck)
+
+    s = sub.add_parser("loop", help="properties over time (.gnv): every reachable state of the system in a closed "
+                                     "loop with a world model; always / respond, worst-case waits")
+    s.add_argument("file")
+    s.add_argument("--net", action="append", metavar="MODULE=FILE.json", help="weights for a module; repeatable")
+    s.set_defaults(fn=cmd_loop)
 
     s = sub.add_parser("view", help="an interactive HTML page: the proved networks running, wiring, asserts")
     s.add_argument("file", help=".gn or .gns")

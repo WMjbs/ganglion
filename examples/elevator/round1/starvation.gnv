@@ -1,0 +1,20 @@
+// The finding: the controller satisfies all 10 requirements of problem.md, yet a passenger who presses the button
+// of the floor the car stands at, each time the door starts to close, keeps the car there forever.  The random
+// simulation (44,000 ticks) never met that timing; the exhaustive proof finds it at once.  Expected: NOT PROVED.
+check elevator.gns
+
+env sensors = ../sensors.gn
+env doorway = ../doorway.gn
+env shaft = ../shaft.gn
+
+wire shaft.pos -> sensors.pos
+wire shaft.door_open -> doorway.door_open
+wire sensors.at_floor -> at_floor
+wire sensors.floor -> floor
+wire doorway.door_closed -> door_closed
+wire doorway.obstruct -> obstruct
+wire motor -> shaft.motor
+wire door -> shaft.door
+wire obstruct -> shaft.obstruct
+
+respond serve2: call2 ~> at_floor && floor == 2 && shaft.door_open unless estop || overload || obstruct

@@ -365,8 +365,9 @@ ELEV = os.path.join(ROOT, "examples", "elevator")
 
 
 class TestElevator(unittest.TestCase):
-    """Written by Codex from problem.md; checked by hidden acceptance asserts and a closed-loop simulation that the
-    author never saw.  The checks must also catch deliberately broken variants (mutants/)."""
+    """Written by Codex from problem.md (round 2: after the starvation counterexample); checked by hidden acceptance
+    asserts and a closed-loop simulation that the author never saw.  The checks must also catch deliberately broken
+    variants of round 1 (round1/mutants/)."""
 
     @classmethod
     def setUpClass(cls):
@@ -377,10 +378,11 @@ class TestElevator(unittest.TestCase):
     def _variant(self, mutant):
         tmp = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, tmp, True)
-        for f in os.listdir(ELEV):
+        r1 = os.path.join(ELEV, "round1")
+        for f in os.listdir(r1):
             if f.endswith((".gn", ".gns")):
-                shutil.copy(os.path.join(ELEV, f), tmp)
-        shutil.copy(os.path.join(ELEV, "mutants", mutant), os.path.join(tmp, mutant.split("_", 1)[1]))
+                shutil.copy(os.path.join(r1, f), tmp)
+        shutil.copy(os.path.join(r1, "mutants", mutant), os.path.join(tmp, mutant.split("_", 1)[1]))
         return tmp
 
     def test_acceptance_asserts(self):
@@ -393,7 +395,7 @@ class TestElevator(unittest.TestCase):
         self.assertEqual((problems, mismatches), ([], 0))
 
     def test_mutants_are_caught(self):
-        for mutant in sorted(os.listdir(os.path.join(ELEV, "mutants"))):
+        for mutant in sorted(os.listdir(os.path.join(ELEV, "round1", "mutants"))):
             problems, _ = self.sim.run(os.path.join(self._variant(mutant), "elevator.gns"), ticks=1500, quiet=True)
             self.assertTrue(problems, mutant)
 

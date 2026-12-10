@@ -1,9 +1,10 @@
 system elevator
 
 use landing
-use request0 = request.gn
-use request1 = request.gn
-use request2 = request.gn
+use button0 = call_bit.gn
+use button1 = call_bit.gn
+use button2 = call_bit.gn
+use request
 use doors
 use drive
 use alarm_logic
@@ -18,29 +19,32 @@ input obstruct : bool
 input overload : bool
 input estop : bool
 
+wire call0 -> button0.pressed
+wire call1 -> button1.pressed
+wire call2 -> button2.pressed
+wire button0.bit -> request.call0
+wire button1.bit -> request.call1
+wire button2.bit -> request.call2
 wire at_floor -> landing.at_floor
 wire floor -> landing.floor
-
-wire call0 -> request0.pressed
-wire call1 -> request1.pressed
-wire call2 -> request2.pressed
-wire landing.here0 -> request0.here
-wire landing.here1 -> request1.here
-wire landing.here2 -> request2.here
+wire at_floor -> request.at_floor
+wire landing.here0 -> request.here0
+wire landing.here1 -> request.here1
+wire landing.here2 -> request.here2
 
 wire at_floor -> doors.at_floor
-wire request0.serve -> doors.serve0
-wire request1.serve -> doors.serve1
-wire request2.serve -> doors.serve2
+wire request.serve0 -> doors.serve0
+wire request.serve1 -> doors.serve1
+wire request.serve2 -> doors.serve2
 wire obstruct -> doors.obstruct
 wire overload -> doors.overload
 wire estop -> doors.estop
 
 wire at_floor -> drive.at_floor
 wire floor -> drive.floor
-wire request0.waiting -> drive.wait0
-wire request1.waiting -> drive.wait1
-wire request2.waiting -> drive.wait2
+wire request.waiting0 -> drive.wait0
+wire request.waiting1 -> drive.wait1
+wire request.waiting2 -> drive.wait2
 wire door_closed -> drive.door_closed
 wire doors.door -> drive.door
 wire estop -> drive.estop
@@ -62,10 +66,14 @@ assert door_closed_between_floors: at_floor || door == close
 assert obstruction_holds_door: !at_floor || !obstruct || door == open
 assert overload_holds_car: !at_floor || !overload || (door == open && motor == stop)
 assert alarm_exact: (!alarm || estop || overload) && (alarm || (!estop && !overload))
-assert current_call0_opens_door: !at_floor || floor != 0 || !call0 || door == open
-assert current_call1_opens_door: !at_floor || floor != 1 || !call1 || door == open
-assert current_call2_opens_door: !at_floor || floor != 2 || !call2 || door == open
-// 검사자(Claude)의 합격 조건: 문제 설명만 보고, 작성자의 답을 보기 전에 썼다. 매 틱 성립해야 한다.
+
+// Requirement 11 allows a repeat call to wait while the door closes for departure.
+// With the door already closed, the car must open it or depart for another floor.
+assert current_call0_opens_door: !at_floor || floor != 0 || !call0 || !door_closed || door == open || motor == up
+assert current_call1_opens_door: !at_floor || floor != 1 || !call1 || !door_closed || door == open || motor != stop
+assert current_call2_opens_door: !at_floor || floor != 2 || !call2 || !door_closed || door == open || motor == down
+
+
 assert acc_no_move_unless_closed: motor == stop || door_closed
 assert acc_no_move_while_opening: motor == stop || door == close
 assert acc_estop_stops:           !estop || motor == stop

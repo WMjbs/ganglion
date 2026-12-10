@@ -1,0 +1,76 @@
+# 문제: 3층 엘리베이터 제어기
+
+건물에 층이 3개(0, 1, 2층) 있고 엘리베이터 한 대가 있다. 제어기는 매 틱 센서와 버튼을 읽고 모터와 문에 명령을 낸다.
+
+## 고정된 인터페이스 (시스템 입출력의 이름과 타입은 반드시 이대로)
+
+입력:
+- call0, call1, call2 : bool   — 그 층의 호출 버튼(층 버튼이든 카 안 버튼이든)이 이번 틱에 눌림
+- at_floor : bool              — 카가 어떤 층에 정확히 맞춰 서 있거나 지나는 중 (층 높이에 정렬됨)
+- floor : int[0..2]            — 마지막으로 지난(또는 지금 있는) 층 번호. at_floor가 false면 카는 floor와 그 위/아래 층 사이에 있다
+- door_closed : bool           — 문이 완전히 닫혔음
+- obstruct : bool              — 문 사이에 무언가 있음 (광센서)
+- overload : bool              — 정원 초과
+- estop : bool                 — 비상 정지 버튼
+
+출력:
+- motor : {stop, up, down}
+- door  : {open, close}        — open = 문을 열거나 열린 채로 둠, close = 문을 닫음
+- alarm : bool
+
+## 원하는 동작
+
+1. 호출은 기억한다. 어느 층이 호출되면, 카가 그 층에 서서 문을 열 때까지 그 호출은 남아 있는다.
+2. 호출된 층에 도착하면(at_floor이고 floor가 그 층) 멈추고 문을 연다. 그 층의 호출은 처리된 것으로 지운다.
+3. 문은 열린 뒤 최소 3틱 열려 있다가 닫는다. 문 사이에 무언가 있거나(obstruct) 정원 초과(overload)면 계속 열어 둔다.
+4. 문이 완전히 닫혀 있지 않으면 절대 움직이지 않는다. 문을 열라고 명령하는 동안에도 움직이지 않는다.
+5. 방향: 가던 방향에 남은 호출이 있으면 그 방향으로 계속 간다. 없으면 반대 방향의 호출로 간다. 호출이 없으면 선다.
+6. 층 사이(at_floor가 false)에서는 비상 정지가 아니면 가던 방향으로 계속 움직인다.
+7. 꼭대기 층(2층)에서 위로, 바닥 층(0층)에서 아래로 움직이지 않는다.
+8. 비상 정지(estop)면 즉시 모터를 멈추고 alarm을 켠다. 층에 맞춰 있으면 문을 열고, 층 사이면 문을 닫아 둔다.
+9. 정원 초과면 alarm을 켜고, 층에 서 있으면 출발하지 않는다.
+10. alarm은 estop 또는 overload일 때, 그리고 그때만 켜진다.
+
+## 지금 상태
+
+당신(작성자)이 이 문제로 쓴 제어기가 current/ 에 있다 (elevator.gns와 모듈들). 모듈 증명과 assert 증명은 모두 통과했다.
+하지만 검사자가 시간에 걸친 성질을 닫힌 고리(승강로·문 모형)에서 전수 증명해 보니 다음 문제가 나왔다.
+
+### 반례: 굶주림
+카가 서 있는 층의 버튼을 문이 닫히기 시작할 때마다 누르면 문이 계속 다시 열리고, 카는 그 층을 영원히 떠나지 못한다.
+다른 층(아래에서는 2층)의 호출은 끝없이 기다린다. t=0의 비상 정지 한 번 뒤로는 비상 정지·정원 초과·장애물(obstruct)이 전혀 없는 실행이다.
+(모형: shaft.pos는 반 층 단위 0..4, 짝수가 층; 문은 명령 다음 틱에 열리고 닫힌다; 왼쪽은 그 틱에 눌린 버튼)
+
+```
+t=0   estop=true                               | motor=stop, door=open, alarm=true, shaft.pos=0, shaft.door_open=false
+t=1   -                                        | motor=stop, door=open, alarm=false, shaft.pos=0, shaft.door_open=true
+t=2   -                                        | motor=stop, door=open, alarm=false, shaft.pos=0, shaft.door_open=true
+t=3   call2=true                               | motor=stop, door=close, alarm=false, shaft.pos=0, shaft.door_open=true
+t=4   -                                        | motor=up, door=close, alarm=false, shaft.pos=0, shaft.door_open=false
+t=5   -                                        | motor=up, door=close, alarm=false, shaft.pos=1, shaft.door_open=false
+t=6   call1=true                               | motor=stop, door=open, alarm=false, shaft.pos=2, shaft.door_open=false
+t=7   -                                        | motor=stop, door=open, alarm=false, shaft.pos=2, shaft.door_open=true
+t=8   -                                        | motor=stop, door=open, alarm=false, shaft.pos=2, shaft.door_open=true
+t=9   -                                        | motor=stop, door=close, alarm=false, shaft.pos=2, shaft.door_open=true
+t=10  call1=true                               | motor=stop, door=open, alarm=false, shaft.pos=2, shaft.door_open=false
+t=11  -                                        | motor=stop, door=open, alarm=false, shaft.pos=2, shaft.door_open=true
+t=12  -                                        | motor=stop, door=open, alarm=false, shaft.pos=2, shaft.door_open=true
+t=13  -                                        | motor=stop, door=close, alarm=false, shaft.pos=2, shaft.door_open=true
+```
+(t=6..9 의 4틱이 영원히 반복된다: 1층 버튼이 눌릴 때마다 다시 열림.)
+
+## 새 요구 (기존 요구 1~10은 그대로 지킨다)
+
+11. 다른 층에 기다리는 호출이 있으면, 지금 층의 버튼이 계속 눌려도 카는 결국 그 층을 떠나 다른 호출을 처리해야 한다.
+    비상 정지, 정원 초과, 장애물(obstruct)로 붙잡혀 있는 동안은 예외다(그것들이 그친 뒤에 떠나면 된다).
+    지금 층의 버튼은 여전히 기억해서, 나중에 그 층에 다시 와서 처리하면 된다.
+
+## 해야 할 일
+
+current/ 의 제어기를 고쳐 요구 11을 만족시킨다. 시스템 입출력 이름과 타입은 그대로. 필요한 만큼만 바꾸고, 기존 assert는 유지한다
+(요구 11 때문에 틀린 assert가 생기면 고치고 이유를 // 주석으로 적는다).
+.gn 규칙 언어는 docs/spec.md 2절, .gns 문법은 examples/*/의 .gns와 ganglion/system.py parse_system을 보라.
+증명기 한계: 모듈 하나의 (입력 x 상태) 경우는 1,000,000개 이하, assert 하나의 추상화는 300,000개 이하.
+
+Answer with ONLY the files, each introduced by a line `=== FILE: name ===` (names: elevator.gns and the .gn
+modules it uses, all in one directory, unchanged files included), no other prose.

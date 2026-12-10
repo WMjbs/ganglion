@@ -1,0 +1,7 @@
+ganglion alarm_logic
+
+input estop : bool
+input overload : bool
+output alarm : bool = false
+
+rule estop || overload -> alarm = true

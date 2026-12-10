@@ -1,0 +1,19 @@
+ganglion shaft
+
+// The plant, after the controller has spoken: the motor moves the car half a floor per tick; the door opens in
+// one tick when told, and closes in one tick when told unless someone is in the way.
+input motor : {stop, up, down}
+input door : {open, close}
+input obstruct : bool
+state pos : int[0..4] = 0
+state door_open : bool = false
+
+rule door == open && motor == up -> pos = pos + 1, door_open = true
+rule door == open && motor == down -> pos = pos - 1, door_open = true
+rule door == open -> door_open = true
+rule obstruct && motor == up -> pos = pos + 1
+rule obstruct && motor == down -> pos = pos - 1
+rule obstruct -> door_open = true
+rule motor == up -> pos = pos + 1, door_open = false
+rule motor == down -> pos = pos - 1, door_open = false
+else -> door_open = false

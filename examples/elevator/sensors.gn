@@ -1,0 +1,12 @@
+ganglion sensors
+
+// The world, read at the start of a tick: where the car is (half-floor steps: 0, 2, 4 are floors 0, 1, 2).
+input pos : int[0..4]
+output at_floor : bool = false
+output floor : int[0..2] = 0
+
+rule pos == 0 -> at_floor = true, floor = 0
+rule pos == 1 -> floor = 0
+rule pos == 2 -> at_floor = true, floor = 1
+rule pos == 3 -> floor = 1
+else -> at_floor = true, floor = 2

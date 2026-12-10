@@ -1,0 +1,7 @@
+ganglion call_bit
+
+input pressed : bool
+output bit : int[0..1] = 0
+
+rule pressed -> bit = 1
+

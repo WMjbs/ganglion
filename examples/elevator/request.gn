@@ -1,11 +1,45 @@
 ganglion request
 
-input pressed : bool
-input here : bool
-state pending : bool = false
-output serve : bool = false
-output waiting : bool = false
+input call0 : int[0..1]
+input call1 : int[0..1]
+input call2 : int[0..1]
+input at_floor : bool
+input here0 : bool
+input here1 : bool
+input here2 : bool
+state pending0 : int[0..1] = 0
+state pending1 : int[0..1] = 0
+state pending2 : int[0..1] = 0
+state served_floor : {none, floor0, floor1, floor2} = none
+output serve0 : bool = false
+output serve1 : bool = false
+output serve2 : bool = false
+output waiting0 : int[0..1] = 0
+output waiting1 : int[0..1] = 0
+output waiting2 : int[0..1] = 0
 
-// A service signal opens the door and stops the motor in this tick.
-rule here && (pressed || pending) -> serve = true, pending = false
-rule pressed || pending -> waiting = true, pending = true
+// Saturating addition keeps a call pending if it was pressed now or remembered.
+rule !at_floor ->
+    served_floor = none,
+    pending0 = pending0 + call0, pending1 = pending1 + call1, pending2 = pending2 + call2,
+    waiting0 = pending0 + call0, waiting1 = pending1 + call1, waiting2 = pending2 + call2
+
+// Serve the landing on arrival. During the same visit, another floor's demand
+// takes priority over reopening, and the deferred local call stays pending.
+rule here0 && pending0 + call0 > 0 && (served_floor != floor0 || pending1 + call1 + pending2 + call2 == 0) ->
+    serve0 = true, served_floor = floor0, pending0 = 0,
+    pending1 = pending1 + call1, pending2 = pending2 + call2,
+    waiting1 = pending1 + call1, waiting2 = pending2 + call2
+rule here1 && pending1 + call1 > 0 && (served_floor != floor1 || pending0 + call0 + pending2 + call2 == 0) ->
+    serve1 = true, served_floor = floor1, pending1 = 0,
+    pending0 = pending0 + call0, pending2 = pending2 + call2,
+    waiting0 = pending0 + call0, waiting2 = pending2 + call2
+rule here2 && pending2 + call2 > 0 && (served_floor != floor2 || pending0 + call0 + pending1 + call1 == 0) ->
+    serve2 = true, served_floor = floor2, pending2 = 0,
+    pending0 = pending0 + call0, pending1 = pending1 + call1,
+    waiting0 = pending0 + call0, waiting1 = pending1 + call1
+
+else ->
+    pending0 = pending0 + call0, pending1 = pending1 + call1, pending2 = pending2 + call2,
+    waiting0 = pending0 + call0, waiting1 = pending1 + call1, waiting2 = pending2 + call2
+

@@ -1,0 +1,32 @@
+// Properties over time of the Codex-written controller (round 2), in a closed loop with a model of the shaft and door.
+check elevator.gns
+
+env sensors
+env doorway
+env shaft
+
+wire shaft.pos -> sensors.pos
+wire shaft.door_open -> doorway.door_open
+wire sensors.at_floor -> at_floor
+wire sensors.floor -> floor
+wire doorway.door_closed -> door_closed
+wire doorway.obstruct -> obstruct
+wire motor -> shaft.motor
+wire door -> shaft.door
+wire obstruct -> shaft.obstruct
+// free every tick: call0..2, overload, estop, doorway.someone
+
+// safety on every reachable state (the plant really moves)
+always stays_in_shaft: !(shaft.pos == 4 && motor == up) && !(shaft.pos == 0 && motor == down)
+always never_moves_open: motor == stop || !shaft.door_open
+always keeps_moving_between_floors: motor != stop || at_floor || estop
+
+// the door, once open at a floor, stays open at least 3 ticks
+always door_dwell: !(prev(shaft.door_open) && !shaft.door_open) || held(3, prev(shaft.door_open))
+
+// every call is served: the car stands at that floor with the door open; estop, overload or someone in the
+// doorway restart the clock.  Round 1 needed one more excuse - pressing the button of the floor the car stands at -
+// or it starved (round1/starvation.gnv); round 2 (requirement 11) is proved without it.
+respond serve0: call0 ~> at_floor && floor == 0 && shaft.door_open unless estop || overload || obstruct within 40
+respond serve1: call1 ~> at_floor && floor == 1 && shaft.door_open unless estop || overload || obstruct within 40
+respond serve2: call2 ~> at_floor && floor == 2 && shaft.door_open unless estop || overload || obstruct within 40

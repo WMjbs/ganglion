@@ -1,0 +1,67 @@
+system elevator
+
+use landing
+use request0 = request.gn
+use request1 = request.gn
+use request2 = request.gn
+use doors
+use drive
+use alarm_logic
+
+input call0 : bool
+input call1 : bool
+input call2 : bool
+input at_floor : bool
+input floor : int[0..2]
+input door_closed : bool
+input obstruct : bool
+input overload : bool
+input estop : bool
+
+wire at_floor -> landing.at_floor
+wire floor -> landing.floor
+
+wire call0 -> request0.pressed
+wire call1 -> request1.pressed
+wire call2 -> request2.pressed
+wire landing.here0 -> request0.here
+wire landing.here1 -> request1.here
+wire landing.here2 -> request2.here
+
+wire at_floor -> doors.at_floor
+wire request0.serve -> doors.serve0
+wire request1.serve -> doors.serve1
+wire request2.serve -> doors.serve2
+wire obstruct -> doors.obstruct
+wire overload -> doors.overload
+wire estop -> doors.estop
+
+wire at_floor -> drive.at_floor
+wire floor -> drive.floor
+wire request0.waiting -> drive.wait0
+wire request1.waiting -> drive.wait1
+wire request2.waiting -> drive.wait2
+wire door_closed -> drive.door_closed
+wire doors.door -> drive.door
+wire estop -> drive.estop
+
+wire overload -> alarm_logic.overload
+wire estop -> alarm_logic.estop
+
+output motor = drive.motor
+output door = doors.door
+output alarm = alarm_logic.alarm
+
+assert closed_door_required: door_closed || motor == stop
+assert opening_stops_motor: door != open || motor == stop
+assert top_limit: !at_floor || floor != 2 || motor != up
+assert bottom_limit: !at_floor || floor != 0 || motor != down
+assert emergency_stop: !estop || motor == stop
+assert emergency_at_floor_opens_door: !estop || !at_floor || door == open
+assert door_closed_between_floors: at_floor || door == close
+assert obstruction_holds_door: !at_floor || !obstruct || door == open
+assert overload_holds_car: !at_floor || !overload || (door == open && motor == stop)
+assert alarm_exact: (!alarm || estop || overload) && (alarm || (!estop && !overload))
+assert current_call0_opens_door: !at_floor || floor != 0 || !call0 || door == open
+assert current_call1_opens_door: !at_floor || floor != 1 || !call1 || door == open
+assert current_call2_opens_door: !at_floor || floor != 2 || !call2 || door == open

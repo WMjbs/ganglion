@@ -1,0 +1,10 @@
+ganglion doorway
+
+// The door as the controller sees it.  Someone can stand in the doorway (free: any tick) only while it is open.
+input door_open : bool
+input someone : bool
+output door_closed : bool = false
+output obstruct : bool = false
+
+rule door_open && someone -> obstruct = true
+rule !door_open -> door_closed = true

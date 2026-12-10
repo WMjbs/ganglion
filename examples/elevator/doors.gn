@@ -15,3 +15,4 @@ rule !at_floor -> open_ticks = 0
 rule estop || obstruct || overload || serve0 || serve1 || serve2 -> door = open, open_ticks = open_ticks + 1
 rule open_ticks > 0 && open_ticks < 3 -> door = open, open_ticks = open_ticks + 1
 else -> open_ticks = 0
+

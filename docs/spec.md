@@ -245,6 +245,32 @@ h₀ = 입력 벡터,   hₗ₊₁ = ReLU(Wₗ hₗ + bₗ)   (relu: true)
 - 망 실행기의 정수 폭(§3.5).
 - 표본 검증의 결과.
 
+### 6.4 시간에 걸친 성질 (.gnv, `ganglion loop`)
+시스템 assert는 한 틱의 성질이고, 상태는 타입의 아무 값으로 둔다. .gnv는 **도달 가능한** 상태만, 여러 틱에 걸쳐 본다.
+```
+check elevator.gns                    // 검사할 시스템
+env shaft                             // 세상 모형: 규칙 모듈(.gn). 검사에만 쓴다
+wire motor -> shaft.motor             // 시스템 입출력, MOD.port, ENV.state -> ENV.input 또는 시스템 입력
+wire sensors.at_floor -> at_floor     // 시스템 입력은 env의 출력이나 상태만 구동할 수 있다
+always NAME: COND                     // 모든 실행의 모든 틱에서 성립
+respond NAME: T ~> G [unless U] [within N]
+```
+- **한 틱의 순서**:
+  1. 제어기를 읽지 않는 env(센서)가 먼저 돈다. 그 출력이 시스템 입력이 된다.
+  2. 제어기 모듈이 규칙대로 돈다. 모듈 증명이 있으므로 망과 같다.
+  3. 제어기를 읽는 env(플랜트)가 돌고 상태를 바꾼다.
+  - env 상태는 틱 시작 시점의 값으로 읽는다.
+- **자유 입력**: env가 구동하지 않는 시스템 입력과, 연결되지 않은 env 입력이다. 매 틱 타입의 모든 값을 시도한다.
+- **COND**: .gn 조건에 다음을 더한 것이다.
+  - `MOD.port`: 모듈이나 env의 입력, 출력, 상태.
+  - 과거 시제 연산자: `prev(c)`, `held(N, c)`(최근 N틱 내내), `once(N, c)`(최근 N틱 중 한 번), `once(c)`, `since(a, b)`.
+  - 각 연산자는 작은 감시 상태가 되어 시스템과 함께 탐색된다.
+- **respond**:
+  - 대기 중 = (전 틱에 대기 중 또는 T) 그리고 G가 아님. 셈 = 대기 중 그리고 U가 아님.
+  - 셈 틱이 끊이지 않고 이어지는 가장 긴 사슬이 최악 대기다. U는 방해이며 시계를 다시 시작한다.
+  - 셈 틱으로 된 고리가 있으면 영원히 기다리는 실행이 있다는 뜻이다. 이때 반례는 고리(lasso)다.
+- **증명**: 초기 상태에서 너비 우선으로 모든 자유 값을 시도한다. 새 상태가 더 나오지 않으면 끝난다. 반례는 가장 짧은 실행이다.
+
 ---
 
 ## 7. 명령 요약
@@ -256,5 +282,6 @@ python -m ganglion run     F.gn "x=1,go=true" ... [--net net.json]   스텝 실�
 python -m ganglion plan    F.gn                    권장 층 수, 증명된 뉴런 하한
 python -m ganglion prove   F.gn --neurons N        작은 문제: N개로 되는지 전수 탐색
 python -m ganglion shrink  F.gn --net a.json [-o min.json]   크기 줄이기 (결과는 주장 없음)
+python -m ganglion loop    H.gnv [--net M=w.json]  시간에 걸친 성질: 닫힌 고리의 도달 상태 전수 (§6.4)
 ```
 필요한 것: Python 3.10+, numpy. 기호적 검증과 shrink는 `ortools`, 기호적 검증은 `z3-solver`도 필요하다.
