@@ -1,0 +1,21 @@
+// 보호 신경절: 고장을 판정하고 방전 스위치를 허용한다 (충전은 limit이 고장 판정을 보고 정한다).
+// 과전류와 과열은 잠긴다(리셋 전까지, 과열은 50도 아래로 식어야 풀린다).
+ganglion protect
+
+input  over    : bool             // 튐을 거른 과전압 (어느 셀이든 4.25 V 이상)
+input  under   : bool             // 튐을 거른 저전압 (어느 셀이든 2.80 V 이하)
+input  temp    : int[-20..80]     // 팩 온도, 섭씨 (-20은 센서 하한 = 단선)
+input  current : int[-30..30]     // A, + = 충전 방향
+input  reset   : bool
+state  latch   : {none, ot, oc} = none
+output fault   : {none, ov, uv, ot, oc} = none
+output dsg_ok  : bool = false
+
+rule current > 12 || current < -25 -> latch = oc, fault = oc
+rule temp >= 60 || temp <= -20     -> latch = ot, fault = ot
+rule latch == oc && !reset         -> fault = oc
+rule latch == ot && !reset         -> fault = ot
+rule latch == ot && temp >= 50     -> fault = ot
+rule over                          -> latch = none, fault = ov, dsg_ok = true
+rule under                         -> latch = none, fault = uv
+else                               -> latch = none, dsg_ok = true

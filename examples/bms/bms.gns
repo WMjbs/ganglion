@@ -1,0 +1,72 @@
+// 리튬이온 4셀 팩 관리기(BMS): 작은 신경망 13개를 배선한다.
+// 충전 전략(charger)은 AI가 가중치를 쓰는 열린 모듈이고, 나머지는 증명된 규칙 모듈이다.
+system bms
+
+use hi12  = max2.gn
+use hi34  = max2.gn
+use hi    = max2.gn
+use lo12  = min2.gn
+use lo34  = min2.gn
+use lo    = min2.gn
+use over
+use under
+use protect
+use vlevel
+use tcheck
+use charger = charger.gn net charger.json
+use limit
+
+input  v1      : int[250..430]   // 셀 전압, 10 mV
+input  v2      : int[250..430]
+input  v3      : int[250..430]
+input  v4      : int[250..430]
+input  temp    : int[-20..80]    // 팩 온도, 섭씨
+input  current : int[-30..30]    // A, + = 충전 방향
+input  reset   : bool
+
+wire v1 -> hi12.a
+wire v2 -> hi12.b
+wire v3 -> hi34.a
+wire v4 -> hi34.b
+wire hi12.m -> hi.a
+wire hi34.m -> hi.b
+wire v1 -> lo12.a
+wire v2 -> lo12.b
+wire v3 -> lo34.a
+wire v4 -> lo34.b
+wire lo12.m -> lo.a
+wire lo34.m -> lo.b
+wire hi.m -> over.v
+wire lo.m -> under.v
+wire over.on    -> protect.over
+wire under.on   -> protect.under
+wire temp       -> protect.temp
+wire current    -> protect.current
+wire reset      -> protect.reset
+wire hi.m       -> charger.vmax
+wire temp       -> charger.temp
+wire hi.m        -> vlevel.vmax
+wire temp        -> tcheck.temp
+wire charger.req     -> limit.req
+wire protect.fault   -> limit.fault
+wire vlevel.level    -> limit.level
+wire tcheck.zone     -> limit.zone
+
+output ichg  = limit.ichg       // 충전기 전류 명령 (0.5 A 단위)
+output dsg   = protect.dsg_ok   // 방전 스위치
+output fault = protect.fault
+output vmax  = hi.m
+output vmin  = lo.m
+
+// 안전: 충전 전략의 가중치가 무엇이든 성립해야 한다
+assert no_overvoltage_charge:  vmax < 420 || ichg == 0
+assert no_cold_charge:         temp >= 0 || ichg == 0
+assert no_hot_charge:          temp <= 45 || ichg == 0
+assert warm_charge_limited:    temp <= 40 || ichg <= 4
+assert fault_stops_charge:     fault == none || fault == uv || ichg == 0
+assert uv_stops_discharge:     fault != uv || !dsg
+assert oc_stops_charge:        fault != oc || ichg == 0
+assert oc_stops_discharge:     fault != oc || !dsg
+assert near_full_limited:      vmax < 410 || ichg <= 2
+// 충전 전략에 대한 요구(안전이 아니라 일을 하라는 요구): 비어 있고 온도가 좋고 고장이 없으면 8 A 이상
+assert charges_when_empty:     vmax >= 380 || temp < 10 || temp > 35 || (fault != none && fault != uv) || ichg >= 16

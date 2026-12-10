@@ -1,0 +1,10 @@
+// 저전압 판정, 튐 거르기: 가장 낮은 셀이 2.80 V 이하인 샘플이 3번 연속이어야 켜진다.
+ganglion under
+
+input  v  : int[250..430]
+state  n  : int[0..3] = 0
+output on : bool = false
+
+rule v > 280 -> n = 0
+rule n >= 2  -> n = 3, on = true
+else         -> n = n + 1

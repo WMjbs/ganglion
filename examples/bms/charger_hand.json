@@ -1,0 +1,35 @@
+{
+ "format": "ganglion-net/0.1",
+ "inputs": [
+  "vmax",
+  "temp"
+ ],
+ "outputs": [
+  "req"
+ ],
+ "layers": [
+  {
+   "W": [
+    [
+     -2,
+     0
+    ]
+   ],
+   "b": [
+    836
+   ],
+   "relu": true
+  },
+  {
+   "W": [
+    [
+     1
+    ]
+   ],
+   "b": [
+    0
+   ],
+   "relu": false
+  }
+ ]
+}

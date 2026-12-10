@@ -1,0 +1,9 @@
+// 셀 전압 단계: 4.10 V 이상이면 만충 근처(전류 제한), 4.20 V 이상이면 가득 참(충전 금지).
+// 만충 근처 제한은 샘플 사이의 과충전을 막는다: 4.199 V에서 10 A를 허용하면 다음 샘플까지 셀이 넘친다.
+ganglion vlevel
+
+input  vmax  : int[250..430]
+output level : {normal, near, full} = normal
+
+rule vmax >= 420 -> level = full
+rule vmax >= 410 -> level = near

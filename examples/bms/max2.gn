@@ -1,0 +1,9 @@
+// 두 셀 전압 중 큰 값 (10 mV 단위: 250 = 2.50 V, 430 = 4.30 V)
+ganglion max2
+
+input  a : int[250..430]
+input  b : int[250..430]
+output m : int[250..430]
+
+rule a >= b -> m = a
+else        -> m = b

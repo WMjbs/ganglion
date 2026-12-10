@@ -1,0 +1,14 @@
+// 충전 한계 신경절: 충전 전략이 무엇을 요청하든 안전 한계를 지킨다.
+ganglion limit
+
+input  req   : int[0..20]                 // 충전 전략의 요청, 0.5 A 단위
+input  fault : {none, ov, uv, ot, oc}     // 보호 신경절의 판정 (저전압이면 충전은 허용)
+input  level : {normal, near, full}       // 가장 높은 셀의 전압 단계
+input  zone  : {cold, ok, warm, hot}      // 충전 온도 창
+output ichg  : int[0..20] = 0             // 실제 충전 전류 명령
+
+rule fault == ov || fault == ot || fault == oc -> ichg = 0
+rule level == full || zone == cold || zone == hot -> ichg = 0
+rule level == near && req > 2                  -> ichg = 2
+rule zone == warm && req > 4                   -> ichg = 4
+else                                           -> ichg = req

@@ -325,5 +325,40 @@ class TestTableBuild(unittest.TestCase):
             S.run_exe(self.s, self.exe, self.ticks[:3], {"nosuch": self.paths["gate"]})
 
 
+BMS = os.path.join(ROOT, "examples", "bms", "bms.gns")
+BMS_SAFETY = {"no_overvoltage_charge", "no_cold_charge", "no_hot_charge", "warm_charge_limited", "fault_stops_charge",
+              "uv_stops_discharge", "oc_stops_charge", "oc_stops_discharge", "near_full_limited"}
+
+
+class TestBMS(unittest.TestCase):
+    """The battery manager: 13 modules; the safety asserts need several modules opened together (the prover grows
+    the opened set until the abstraction fits), the brain's own requirement needs the open module itself."""
+
+    def test_modules_and_asserts(self):
+        s = S.parse_system(BMS)
+        nets = S.compile_modules(s)
+        self.assertTrue(all(p.ok for p in S.prove(s, nets)))
+        for a in s.asserts:
+            r = S.prove_assert(s, a)
+            self.assertTrue(r.ok, a.name)
+            uses_brain = "charger" in r.opened
+            self.assertEqual(uses_brain, a.name not in BMS_SAFETY, a.name)  # safety: for ANY charger weights
+
+    def test_useless_brain_fails_only_its_own_requirement(self):
+        tmp = tempfile.mkdtemp()
+        try:
+            from ganglion.network import Layer, Network
+            import numpy as np
+            idle = Network(["vmax", "temp"], ["req"], [Layer(np.zeros((1, 2), dtype=np.int64),
+                                                             np.zeros(1, dtype=np.int64), False)])
+            p = os.path.join(tmp, "idle.json")
+            idle.save(p)
+            s = S.parse_system(BMS, nets={"charger": p})
+            failed = {a.name for a in s.asserts if not S.prove_assert(s, a).ok}
+            self.assertEqual(failed, {"charges_when_empty"})
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+
 if __name__ == "__main__":
     unittest.main()

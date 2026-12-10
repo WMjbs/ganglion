@@ -1,0 +1,9 @@
+// 충전 온도 창: 0도 미만은 금지(리튬 석출), 45도 초과는 금지, 40도 초과는 전류 제한.
+ganglion tcheck
+
+input  temp : int[-20..80]
+output zone : {cold, ok, warm, hot} = ok
+
+rule temp < 0   -> zone = cold
+rule temp > 45  -> zone = hot
+rule temp > 40  -> zone = warm

@@ -571,6 +571,31 @@ def _check_assert(s: System, a: Assert, opened: set, limit: int, max_examples: i
     return None, n
 
 
+def _space_of(s: System, a: Assert, opened: set) -> int:
+    return _abstraction(s, a, opened, 1 << 200)[2]
+
+
+def _next_step(s: System, a: Assert, opened: set, cands: list, limit: int, depth: int = 8):
+    """Modules to open next: the first candidate whose abstraction fits the limit; else, from each candidate,
+    add the producer that shrinks the space most until it fits (at most `depth` modules)."""
+    for m in cands:
+        if _space_of(s, a, opened | {m}) <= limit:
+            return {m}
+    for m in cands:
+        cur = opened | {m}
+        for _ in range(depth):
+            size = _space_of(s, a, cur)
+            if size <= limit:
+                return cur - opened
+            _, free, _ = _abstraction(s, a, cur, 1 << 200)
+            prods = {k[0] for k in free if k[0] not in (None, "state")}
+            best = min(prods, key=lambda p: _space_of(s, a, cur | {p}), default=None)
+            if best is None or _space_of(s, a, cur | {best}) >= size:
+                break
+            cur = cur | {best}
+    return None
+
+
 def prove_assert(s: System, a: Assert, limit: int = 300_000, max_examples: int = 1) -> AssertProof:
     t0 = time.perf_counter()
     opened, total = set(), 0
@@ -587,13 +612,11 @@ def prove_assert(s: System, a: Assert, limit: int = 300_000, max_examples: int =
         _, free, _ = _abstraction(s, a, opened, 1 << 62)
         cands = {k[0] for k in free if k[0] not in (None, "state")}
         cands = sorted(cands, key=lambda m: (s.modules[m].open, -s.order.index(m)))
-        for m in cands:
-            try:
-                _abstraction(s, a, opened | {m}, limit)
-            except _TooBig:
-                continue
-            opened.add(m)
-            break
+        # one more module; if each alone passes the limit, grow from it: opening a module whose inputs are cut
+        # can enlarge the space, while also opening the modules that produce those inputs shrinks it again
+        step = _next_step(s, a, opened, cands, limit)
+        if step:
+            opened |= step
         else:
             note = "" if "too big" not in ex else f"the abstraction passed {limit:,} cases"
             if "too big" in ex:
@@ -607,7 +630,10 @@ def prove_assert(s: System, a: Assert, limit: int = 300_000, max_examples: int =
                                [m for m in s.order if m not in opened], total, time.perf_counter() - t0, ex, note)
     # drop opened modules the proof does not need (open modules first)
     for m in sorted(opened, key=lambda m: (not s.modules[m].open, s.order.index(m))):
-        ex, n = _check_assert(s, a, opened - {m}, limit)
+        try:  # closing a module can grow the space (its output becomes free while its inputs stay needed)
+            ex, n = _check_assert(s, a, opened - {m}, limit)
+        except _TooBig:
+            continue
         total += n
         if ex is None:
             opened.discard(m)

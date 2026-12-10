@@ -1,0 +1,9 @@
+// 두 셀 전압 중 작은 값 (10 mV 단위)
+ganglion min2
+
+input  a : int[250..430]
+input  b : int[250..430]
+output m : int[250..430]
+
+rule a <= b -> m = a
+else        -> m = b
