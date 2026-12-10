@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 import json
 import sys
 
@@ -345,25 +346,64 @@ def cmd_prove(args) -> int:
 
 def cmd_system(args) -> int:
     from . import system as S
-    s = S.parse_system(args.file)
+    over = {}
+    for item in args.net or []:
+        if "=" not in item:
+            raise ValueError(f"--net expects MODULE=FILE.json, got {item!r}")
+        k, v = item.split("=", 1)
+        over[k.strip()] = v.strip()
+    s = S.parse_system(args.file, nets=over)
     if args.action == "check":
         print(f"system {s.name}: {len(s.modules)} modules, run order {' -> '.join(s.order)}")
         for w in s.wires:
             src = w.src[1] if w.src[0] is None else f"{w.src[0]}.{w.src[1]}"
             print(f"  wire {src:<16} -> {w.dst[0]}.{w.dst[1]:<12} {s.source_type(w.src)}")
         print("  all inputs wired, every wire's type fits, no wire cycle")
+        for m in s.order:
+            mod = s.modules[m]
+            kind = "open (weights only, clamped)" if mod.open else "rules"
+            w = f", weights {os.path.basename(mod.net_path)}" if mod.net_path else ""
+            print(f"  module {m}: {kind}{w}")
+        for a in s.asserts:
+            print(f"  assert {a.name}: {a.text}")
         return 0
     nets = S.compile_modules(s, plain=args.plain)
     if args.action == "prove":
         proofs = S.prove(s, nets, limit=args.limit, time_limit=args.time_limit)
+        print("modules:")
         for p in proofs:
-            print(f"  {p.module:<10} {p.neurons:>4} neurons  {p.method:<10} {p.space:>12,} cases  "
+            print(f"  {p.module:<10} {p.source:<8} {p.neurons:>4} neurons  {p.method:<10} {p.space:>10,} cases  "
                   f"{p.seconds:6.2f}s  {'PROVED' if p.ok else 'NOT PROVED'}  {p.detail}")
         print(f"  wires: {len(s.wires)} checked, every source type fits its target (static)")
         total = sum(p.space for p in proofs)
         ok = all(p.ok for p in proofs)
-        print(f"{'PROVED' if ok else 'NOT PROVED'}: system {s.name} = its rules on every tick "
+        print(f"{'PROVED' if ok else 'NOT PROVED'}: system {s.name} = its specification on every tick "
               f"({total:,} module cases checked; the joint space is {S.joint_space(s):,})")
+        if s.asserts:
+            if not ok:
+                print("asserts: skipped (they rely on the module proofs)")
+                return 1
+            print("asserts:")
+            open_mods = [m for m in s.order if s.modules[m].open]
+            for a in s.asserts:
+                r = S.prove_assert(s, a, limit=args.assert_limit)
+                dep = [m for m in r.opened if s.modules[m].open]
+                if r.ok:
+                    scope = ("for ANY weights of " + ", ".join(open_mods)) if open_mods and not dep else \
+                            ("for these weights of " + ", ".join(dep)) if dep else "always"
+                    print(f"  PROVED      {a.name}: {a.text}")
+                    print(f"              {scope}; uses {', '.join(r.opened) or 'no module'}, "
+                          f"{r.cases:,} cases, {r.seconds:.2f}s")
+                else:
+                    ok = False
+                    print(f"  NOT PROVED  {a.name}: {a.text}")
+                    if r.example:
+                        print(f"              counterexample: {S.fmt_vals(r.example['property values'])}")
+                        print(f"                free values: {S.fmt_vals(r.example['free'])}")
+                        for m, o in r.example["opened outputs"].items():
+                            print(f"                {m} -> {S.fmt_vals(o)}")
+                    if r.note:
+                        print(f"              ({r.note})")
         return 0 if ok else 1
     if args.action == "export":
         code = S.system_c(s, nets, hybrid=args.hybrid, with_main=args.main)
@@ -488,6 +528,9 @@ def main(argv=None) -> int:
     s.add_argument("--plain", action="store_true", help="use the plain compiler")
     s.add_argument("--limit", type=int, default=DEFAULT_LIMIT)
     s.add_argument("--time-limit", type=float, default=300.0)
+    s.add_argument("--net", action="append", metavar="MODULE=FILE.json",
+                   help="use these weights for a module (AI-written); repeatable")
+    s.add_argument("--assert-limit", type=int, default=300_000, help="max cases per assert abstraction")
     s.set_defaults(fn=cmd_system)
 
     args = p.parse_args(argv)

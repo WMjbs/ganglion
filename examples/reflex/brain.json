@@ -1,0 +1,10 @@
+{
+ "format": "ganglion-net/0.1",
+ "note": "AI-written: power = clamp(2*(setpoint - temp) + 2, 0, 10): full power when cold, tapering to 0 at setpoint + 1",
+ "inputs": ["temp", "setpoint"],
+ "outputs": ["power"],
+ "layers": [
+  {"W": [[-2, 2], [-2, 2]], "b": [2, -8], "relu": true},
+  {"W": [[1, -1]], "b": [0], "relu": false}
+ ]
+}

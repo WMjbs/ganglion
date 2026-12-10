@@ -1,0 +1,10 @@
+{
+ "format": "ganglion-net/0.1",
+ "note": "AI-written with a sign error: power grows as the room gets hotter (2*(temp - setpoint) + 2), and no upper clamp",
+ "inputs": ["temp", "setpoint"],
+ "outputs": ["power"],
+ "layers": [
+  {"W": [[2, -2]], "b": [2], "relu": true},
+  {"W": [[1]], "b": [0], "relu": false}
+ ]
+}

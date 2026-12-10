@@ -1,0 +1,11 @@
+{
+ "format": "ganglion-net/0.1",
+ "note": "AI-written for gate.gn (rule module): heat = relu(power - 10*trip); low = relu(min(power,1) - trip); high = trip; off = 1 - low - high",
+ "inputs": ["power", "trip"],
+ "outputs": ["heat", "fan=off", "fan=low", "fan=high"],
+ "layers": [
+  {"W": [[1, -10], [1, 0], [1, 0], [0, 1]], "b": [0, 0, -1, 0], "relu": true},
+  {"W": [[1, 0, 0, 0], [0, 1, -1, -1], [0, 0, 0, 1]], "b": [0, 0, 0], "relu": true},
+  {"W": [[1, 0, 0], [0, -1, -1], [0, 1, 0], [0, 0, 1]], "b": [0, 1, 0, 0], "relu": false}
+ ]
+}

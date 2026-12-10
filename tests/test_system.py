@@ -128,5 +128,118 @@ class TestHeater(unittest.TestCase):
             self.assertEqual(rule_rows, want)
 
 
+REFLEX = os.path.join(ROOT, "examples", "reflex", "reflex.gns")
+SAFETY = ["trip_cuts_heat", "hot_cuts_heat", "fault_cuts_heat", "alarm_fan"]
+
+
+class TestOpenModulesAndAsserts(unittest.TestCase):
+    """A + B: rule modules (weights compiled or AI-written, proved equal to the rules) and open modules (AI-written
+    weights, only clamped); asserts proved on abstractions that cut what they do not need."""
+
+    def setUp(self):
+        self.d = tempfile.mkdtemp()
+
+    def _json(self, name, d):
+        import json
+        p = os.path.join(self.d, name)
+        with open(p, "w", encoding="utf-8") as f:
+            json.dump(d, f)
+        return p
+
+    def _proofs(self, s):
+        return {a.name: S.prove_assert(s, a) for a in s.asserts}
+
+    def test_reflex_good_brain(self):
+        s = S.parse_system(REFLEX)
+        nets = S.compile_modules(s)
+        self.assertTrue(all(p.ok for p in S.prove(s, nets)))
+        r = self._proofs(s)
+        for name in SAFETY:
+            self.assertTrue(r[name].ok, name)
+            self.assertNotIn("brain", r[name].opened, name)  # holds for any brain weights
+        self.assertTrue(r["no_overshoot"].ok)
+        self.assertIn("brain", r["no_overshoot"].opened)
+
+    def test_reflex_bad_brain(self):
+        s = S.parse_system(REFLEX, nets={"brain": os.path.join(ROOT, "examples", "reflex", "brain_bad.json")})
+        r = self._proofs(s)
+        for name in SAFETY:
+            self.assertTrue(r[name].ok, name)
+        bad = r["no_overshoot"]
+        self.assertFalse(bad.ok)
+        v = bad.example["property values"]
+        self.assertTrue(v["temp"] > v["setpoint"] + 1 and v["heat"] != 0)
+
+    def test_random_brains_stay_inside_types_and_safe(self):
+        rng = random.Random(3)
+        for i in range(8):
+            h = rng.randint(1, 5)
+            brain = {"format": "ganglion-net/0.1", "inputs": ["temp", "setpoint"], "outputs": ["power"],
+                     "layers": [{"W": [[rng.randint(-9, 9) for _ in range(2)] for _ in range(h)],
+                                 "b": [rng.randint(-99, 99) for _ in range(h)], "relu": True},
+                                {"W": [[rng.randint(-9, 9) for _ in range(h)]], "b": [rng.randint(-50, 50)],
+                                 "relu": False}]}
+            s = S.parse_system(REFLEX, nets={"brain": self._json(f"b{i}.json", brain)})
+            nets = S.compile_modules(s)
+            self.assertTrue(all(p.ok for p in S.prove(s, nets)))  # the clamp keeps power in 0..10
+            for a in s.asserts:
+                if a.name in SAFETY:
+                    self.assertTrue(S.prove_assert(s, a).ok, (i, a.name))
+            st = S.initial_states(s)
+            for _ in range(200):  # and the trace never breaks the safety asserts
+                ext = {"adc": rng.randint(0, 255), "setpoint": rng.randint(15, 30), "reset": rng.random() < .1}
+                o, st, _ = S.tick(s, S.net_engine(s, nets), ext, st)
+                self.assertFalse((o["alarm"] or o["fault"] or o["temp"] >= 45) and o["heat"])
+
+    def test_wrong_ai_weights_for_rule_module_are_caught(self):
+        import json
+        with open(os.path.join(ROOT, "examples", "reflex", "gate.json"), encoding="utf-8") as f:
+            g = json.load(f)
+        g["layers"][0]["W"][0] = [1, 0]  # forgot that trip cuts the heat
+        s = S.parse_system(REFLEX, nets={"gate": self._json("gate_bad.json", g)})
+        proofs = {p.module: p for p in S.prove(s, S.compile_modules(s))}
+        self.assertFalse(proofs["gate"].ok)
+        self.assertTrue(proofs["sensor"].ok and proofs["safety"].ok)
+
+    def test_clamp_bool_and_int(self):
+        from ganglion.network import Network
+        from ganglion.parser import parse
+        prog = parse("ganglion o\ninput x : int[-5..5]\noutput b : bool\noutput n : int[-2..3]\n")
+        raw = Network.from_dict({"format": "ganglion-net/0.1", "inputs": ["x"], "outputs": ["b", "n"],
+                                 "layers": [{"W": [[7], [-3]], "b": [1, 2], "relu": False}]})
+        g = S.guard(prog, raw)
+        for x in range(-5, 6):
+            b, n = (int(v) for v in g.forward([x]))
+            self.assertEqual(b, min(max(7 * x + 1, 0), 1))
+            self.assertEqual(n, min(max(-3 * x + 2, -2), 3))
+
+    def test_assert_errors(self):
+        body = ("system s\nuse a\nuse b\ninput x : int[0..9]\nwire x -> a.x\nwire a.y -> b.v\nwire a.mode -> b.m\n"
+                "output z = b.z\n")
+        for bad in ("assert q: nothere", "assert q: z == 3"):
+            with self.assertRaises(GangError):
+                S.parse_system(_write(self.d, {"a.gn": A, "b.gn": B, "s.gns": body + bad + "\n"}))
+        open_no_net = "ganglion o\ninput p : bool\noutput q : bool\n"
+        with self.assertRaises(GangError) as cm:
+            S.parse_system(_write(self.d, {"o.gn": open_no_net, "s.gns": "system s\nuse o\ninput p : bool\n"
+                                           "wire p -> o.p\noutput q = o.q\n"}))
+        self.assertIn("weights must be given", str(cm.exception))
+
+    @unittest.skipUnless(os.path.exists(HOST_GCC) or shutil.which(HOST_GCC), "no host gcc")
+    def test_reflex_c(self):
+        rng = random.Random(4)
+        s = S.parse_system(REFLEX, nets={"brain": os.path.join(ROOT, "examples", "reflex", "brain_bad.json")})
+        nets = S.compile_modules(s)
+        ticks = [{"adc": rng.randint(0, 255), "setpoint": rng.randint(15, 30), "reset": rng.random() < .2}
+                 for _ in range(400)]
+        st, want = S.initial_states(s), []
+        for e in ticks:
+            o, st, _ = S.tick(s, S.rules_engine(s), e, st)
+            want.append(S.encode_system_outputs(s, o))
+        net_rows, rule_rows = S.run_c(s, nets, ticks, gcc=HOST_GCC)
+        self.assertEqual(net_rows, want)
+        self.assertEqual(rule_rows, want)
+
+
 if __name__ == "__main__":
     unittest.main()

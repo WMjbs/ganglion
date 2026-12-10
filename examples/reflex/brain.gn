@@ -1,0 +1,7 @@
+// 뇌: 열린 모듈(B). 규칙이 없고 입출력 타입만 선언한다.
+// 무엇을 계산할지는 AI가 쓴 가중치(brain.json)가 정한다. 시스템은 출력이 타입 안에 있도록 클램프를 덧붙인다.
+ganglion brain
+
+input  temp     : int[-10..53]
+input  setpoint : int[15..30]
+output power    : int[0..10]     // 히터 세기 0..10

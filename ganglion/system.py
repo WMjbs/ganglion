@@ -1,11 +1,21 @@
 """Systems: several ganglia (.gn modules) wired together by a .gns file.
 
     system   := "system" IDENT stmt*
-    stmt     := "use" IDENT ("=" PATH)?             module; PATH defaults to IDENT.gn next to the .gns file
+    stmt     := "use" IDENT ("=" PATH)? ("net" JSON)?  module; PATH defaults to IDENT.gn next to the .gns file;
+                                                     "net" gives the module's weights (written by an AI or by hand)
               | "input" IDENT ":" type               external input of the whole system
               | "wire" SRC "->" IDENT "." IDENT      SRC = system input, or module.output
               | "output" IDENT "=" IDENT "." IDENT   expose a module output
+              | "assert" (IDENT ":")? COND           a property of every tick (COND: .gn condition over the
+                                                     system's inputs and outputs)
     (one statement per line; // and /* */ comments)
+
+Two kinds of module:
+  A. rule module: the .gn has rules.  Its network (compiled, or written by an AI with "net") must equal the rules
+     on the whole declared domain.
+  B. open module: the .gn only declares inputs and outputs (bool/int, no states); the weights come from "net"
+     and nothing says what they must compute, except the system's asserts.  An exact clamp (ReLU) is appended to
+     its network so every output stays inside its declared type, whatever the weights are.
 
 One tick: modules run in wire order (a module runs after every module it reads from), each doing one step of
 its own rules, so a value travels through the whole chain in the same tick.  Feedback goes through a module's
@@ -20,7 +30,17 @@ Why proving each module is enough (compositional proof):
      type, which fits the next input (1); states start at their declared initial value and are only ever
      replaced by exact next-state outputs.
   By induction over ticks and over the module order, the wired networks produce exactly what the wired rules
-  produce, forever.  The proof costs the *sum* of the module spaces, not their product."""
+  produce, forever.  The proof costs the *sum* of the module spaces, not their product.  (An open module's
+  outputs are inside their types by the clamp, which is all step 3 needs.)
+
+Asserts (prove_assert): the property is checked on an abstraction: some modules are "opened" (evaluated: rule
+modules by their rules - equal to their networks by the module proofs -, open modules by their networks); every
+other value is "cut": it ranges over its whole declared type, and so do the states of opened modules.  Every
+real tick is one of those cases, so if the property holds on all of them it holds on every tick.  Modules are
+opened one at a time (rule modules first, latest in the run order first) until the property holds or nothing
+small enough is left; then opened modules are dropped again while the proof still holds, so the report says
+which modules the property really depends on.  A property that needs no open module holds *for any weights*
+of the open modules."""
 from __future__ import annotations
 
 import os
@@ -30,10 +50,12 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
-from .ast import BoolT, EnumT, GangError, IntT, Var, domain_size, fmt_value
-from .codec import decode, encode, encode_value, parse_value
-from .interp import initial_state, step as rules_step
-from .parser import _Parser, parse_file, tokenize
+from .ast import And, BoolT, Cmp, EnumT, GangError, IntT, LinCmp, Not, Or, Ref, Var, domain, domain_size, fmt_value, \
+    term_names
+from .codec import decode, encode, encode_value, input_labels, output_labels, parse_value
+from .interp import eval_cond, initial_state, step as rules_step
+from .network import Layer, Network
+from .parser import _Parser, parse, parse_file, tokenize
 
 _IDENT = r"[A-Za-z_][A-Za-z0-9_]*"
 _PORT = rf"({_IDENT})\.({_IDENT})"
@@ -44,6 +66,21 @@ class Module:
     name: str
     path: str
     prog: object  # Program
+    net_path: str = None  # weights given in the .gns ("net FILE.json")
+    net: object = None  # the loaded Network (open modules: with the clamp already appended)
+
+    @property
+    def open(self) -> bool:
+        return not self.prog.rules
+
+
+@dataclass
+class Assert:
+    name: str
+    text: str
+    cond: object
+    refs: set  # system input/output names it reads
+    line: int
 
 
 @dataclass
@@ -62,6 +99,7 @@ class System:
     wires: list = field(default_factory=list)
     outputs: list = field(default_factory=list)  # (name, (module, output), line)
     order: list = field(default_factory=list)  # module names, sources first
+    asserts: list = field(default_factory=list)
 
     def input_var(self, name):
         return next((v for v in self.inputs if v.name == name), None)
@@ -97,11 +135,13 @@ def _strip_comments(src: str) -> str:
     return re.sub(r"//[^\n]*", "", src)
 
 
-def parse_system(path: str) -> System:
+def parse_system(path: str, nets: dict = None) -> System:
+    """nets: module name -> network JSON path, overriding (or adding) the .gns "net" of that module."""
     with open(path, encoding="utf-8") as f:
         src = f.read()
     base = os.path.dirname(os.path.abspath(path))
     sys_ = None
+    raw_asserts = []
 
     def err(line, msg):
         raise GangError(f"{path}:{line}: {msg}")
@@ -118,7 +158,7 @@ def parse_system(path: str) -> System:
             continue
         if sys_ is None:
             err(ln, "expected 'system NAME' first")
-        if m := re.fullmatch(rf"use\s+({_IDENT})(?:\s*=\s*(\S+))?", text):
+        if m := re.fullmatch(rf"use\s+({_IDENT})(?:\s*=\s*(\S+?))?(?:\s+net\s+(\S+))?", text):
             name, file = m.group(1), m.group(2) or m.group(1) + ".gn"
             if name in sys_.modules or sys_.input_var(name):
                 err(ln, f"{name} is already declared")
@@ -127,7 +167,10 @@ def parse_system(path: str) -> System:
                 prog = parse_file(p)
             except GangError as e:
                 err(ln, f"module {name}: {e}")
-            sys_.modules[name] = Module(name, p, prog)
+            np_ = m.group(3)
+            if np_ and not os.path.isabs(np_):
+                np_ = os.path.join(base, np_)
+            sys_.modules[name] = Module(name, p, prog, np_)
         elif m := re.fullmatch(rf"input\s+({_IDENT})\s*:\s*(.+)", text):
             name = m.group(1)
             if name in sys_.modules or sys_.input_var(name):
@@ -144,12 +187,93 @@ def parse_system(path: str) -> System:
             if any(o[0] == m.group(1) for o in sys_.outputs):
                 err(ln, f"output {m.group(1)} is already declared")
             sys_.outputs.append((m.group(1), (m.group(2), m.group(3)), ln))
+        elif m := re.fullmatch(rf"assert\s+(?:({_IDENT})\s*:\s*)?(.+)", text):
+            raw_asserts.append((m.group(1) or f"assert{len(raw_asserts) + 1}", m.group(2), ln))
         else:
             err(ln, f"cannot read: {text!r}")
     if sys_ is None:
         raise GangError(f"{path}: empty system")
+    for name, file in (nets or {}).items():
+        if name not in sys_.modules:
+            raise GangError(f"--net {name}: no such module")
+        sys_.modules[name].net_path = file
     _check(sys_, err)
+    _load_nets(sys_, err)
+    for name, text, ln in raw_asserts:
+        if any(a.name == name for a in sys_.asserts):
+            err(ln, f"assert {name} is already declared")
+        sys_.asserts.append(_parse_assert(sys_, name, text, ln, err))
     return sys_
+
+
+def _cond_refs(e) -> set:
+    if isinstance(e, (Ref, Cmp)):
+        return {e.name}
+    if isinstance(e, LinCmp):
+        return set(term_names(e.terms))
+    if isinstance(e, Not):
+        return _cond_refs(e.expr)
+    if isinstance(e, (And, Or)):
+        return set().union(*(_cond_refs(x) for x in e.items))
+    raise AssertionError(e)
+
+
+def _parse_assert(s: System, name: str, text: str, ln: int, err) -> Assert:
+    """The condition is checked by the .gn checker, as the only rule of a program whose inputs are the system's
+    inputs and outputs."""
+    decls = [f"input {v.name} : {v.type}" for v in s.inputs]
+    decls += [f"input {o} : {s.output_type(src)}" for o, src, _ in s.outputs]
+    src = f"ganglion assert_{name}\n" + "\n".join(decls) + f"\noutput ok : bool\nrule {text} -> ok = true\n"
+    try:
+        prog = parse(src)
+    except GangError as e:
+        err(ln, f"assert {name}: {e}")
+    cond = prog.rules[0].cond
+    return Assert(name, text, cond, _cond_refs(cond), ln)
+
+
+def guard(prog, net: Network) -> Network:
+    """Append an exact clamp to every output: y -> lo + relu(y - lo) - relu(y - hi), so whatever the weights,
+    each output is inside its declared type (bool: [0, 1]).  It reuses the last (linear) layer as the input of
+    one new ReLU layer, so the network gets one layer deeper, no more."""
+    last = net.layers[-1]
+    rows_W, rows_b, out_W, out_b = [], [], [], []
+    k = 0
+    n_units = 2 * len(prog.outputs)
+    for v in prog.outputs:
+        lo, hi = (0, 1) if isinstance(v.type, BoolT) else (v.type.lo, v.type.hi)
+        rows_W += [last.W[k], last.W[k]]
+        rows_b += [last.b[k] - lo, last.b[k] - hi]
+        row = [0] * n_units
+        row[2 * k], row[2 * k + 1] = 1, -1
+        out_W.append(row)
+        out_b.append(lo)
+        k += 1
+    layers = list(net.layers[:-1]) + [
+        Layer(np.array(rows_W, dtype=np.int64).reshape(n_units, -1), np.array(rows_b, dtype=np.int64), True),
+        Layer(np.array(out_W, dtype=np.int64), np.array(out_b, dtype=np.int64), False)]
+    return Network(list(net.input_labels), list(net.output_labels), layers)
+
+
+def _load_nets(s: System, err) -> None:
+    for m in s.modules.values():
+        if m.open:
+            if not m.net_path:
+                err(1, f"module {m.name} has no rules, so its weights must be given: use {m.name} = FILE.gn net FILE.json")
+            if m.prog.states:
+                err(1, f"open module {m.name}: states are not supported yet")
+            if any(isinstance(v.type, EnumT) for v in m.prog.outputs):
+                err(1, f"open module {m.name}: only bool/int outputs are supported (no clamp for enums yet)")
+        if not m.net_path:
+            continue
+        try:
+            net = Network.load(m.net_path)
+        except (OSError, ValueError, KeyError) as e:
+            err(1, f"module {m.name}: cannot load {m.net_path}: {e}")
+        if net.input_labels != input_labels(m.prog) or net.output_labels != output_labels(m.prog):
+            err(1, f"module {m.name}: {os.path.basename(m.net_path)} has inputs {net.input_labels} / outputs "
+                   f"{net.output_labels}, the module needs {input_labels(m.prog)} / {output_labels(m.prog)}")
+        m.net = guard(m.prog, net) if m.open else net
 
 
 def _check(s: System, err) -> None:
@@ -191,6 +315,8 @@ def _check(s: System, err) -> None:
             if (m.name, v.name) not in seen:
                 err(1, f"{m.name}.{v.name} is not wired")
     for name, src, ln in s.outputs:
+        if s.input_var(name):
+            err(ln, f"output {name} has the name of a system input")
         if src[0] not in s.modules:
             err(ln, f"unknown module {src[0]}")
         check_src(src, ln)
@@ -213,16 +339,21 @@ def initial_states(s: System) -> dict:
     return {m: initial_state(s.modules[m].prog) for m in s.order}
 
 
+def _net_step(prog, net, inputs, state):
+    y = net.forward(np.array(encode(prog, inputs, state), dtype=np.int64))
+    return decode(prog, y)  # raises DecodeError on a non-encoding output
+
+
 def rules_engine(s: System):
-    return lambda mod, inputs, state: rules_step(s.modules[mod].prog, inputs, state)
+    """The specification: rule modules by their rules; open modules have only their weights."""
+    def run(mod, inputs, state):
+        m = s.modules[mod]
+        return _net_step(m.prog, m.net, inputs, state) if m.open else rules_step(m.prog, inputs, state)
+    return run
 
 
 def net_engine(s: System, nets: dict):
-    def run(mod, inputs, state):
-        prog = s.modules[mod].prog
-        y = nets[mod].forward(np.array(encode(prog, inputs, state), dtype=np.int64))
-        return decode(prog, y)  # raises DecodeError on a non-encoding output
-    return run
+    return lambda mod, inputs, state: _net_step(s.modules[mod].prog, nets[mod], inputs, state)
 
 
 def check_inputs(s: System, ext: dict) -> None:
@@ -284,20 +415,23 @@ def read_scenario(s: System, lines) -> list:
 # ------------------------------------------------------------------ compiling and proving
 
 def compile_modules(s: System, plain: bool = False) -> dict:
+    """The network of every module: the given weights ("net"), else compiled from the rules."""
     from .compiler import compile_program
     from .optimize import compile_best
-    return {m: (compile_program if plain else compile_best)(s.modules[m].prog) for m in s.order}
+    return {m: s.modules[m].net if s.modules[m].net is not None
+            else (compile_program if plain else compile_best)(s.modules[m].prog) for m in s.order}
 
 
 @dataclass
 class ModuleProof:
     module: str
     space: int
-    method: str  # "exhaustive" | "symbolic"
+    method: str  # "exhaustive" | "symbolic" | "clamp"
     ok: bool
     detail: str
     seconds: float
     neurons: int
+    source: str = ""  # "compiled" | "given" (weights from the .gns / --net) | "open"
 
 
 def prove(s: System, nets: dict, limit: int = None, time_limit: float = 300.0) -> list:
@@ -306,9 +440,28 @@ def prove(s: System, nets: dict, limit: int = None, time_limit: float = 300.0) -
     limit = limit or DEFAULT_LIMIT
     out = []
     for m in s.order:
-        prog, net = s.modules[m].prog, nets[m]
+        mod = s.modules[m]
+        prog, net = mod.prog, nets[m]
         t0 = time.perf_counter()
         space = _space(prog)
+        source = "open" if mod.open else "given" if mod.net is not None else "compiled"
+        if mod.open:
+            # nothing to be equal to; the appended clamp keeps every output inside its type for any weights.
+            # On small domains also run every input through it (a check of the clamp itself).
+            ok, detail = True, "outputs clamped to their declared types"
+            if space <= limit:
+                from .verify import _cases
+                rows = [encode(prog, {v.name: x for v, x in zip(prog.inputs, c)}, {})
+                        for c in _cases(prog, limit, 0, 0)[2]]
+                Y = net.forward(np.array(rows, dtype=np.int64))
+                try:
+                    for y in Y:
+                        decode(prog, y)
+                    detail += f"; checked on all {space:,} inputs"
+                except Exception as e:  # noqa: BLE001
+                    ok, detail = False, f"clamp failed: {e}"
+            out.append(ModuleProof(m, space, "clamp", ok, detail, time.perf_counter() - t0, net.neuron_count(), source))
+            continue
         if space <= limit:
             rep = verify(prog, net, limit=limit)
             ok, method, detail = rep.ok and rep.exhaustive, "exhaustive", rep.summary()
@@ -316,7 +469,7 @@ def prove(s: System, nets: dict, limit: int = None, time_limit: float = 300.0) -
             from .symbolic import symbolic_verify
             sr = symbolic_verify(prog, net, time_limit=time_limit)
             ok, method, detail = sr.ok, "symbolic", sr.summary()
-        out.append(ModuleProof(m, space, method, ok, detail, time.perf_counter() - t0, net.neuron_count()))
+        out.append(ModuleProof(m, space, method, ok, detail, time.perf_counter() - t0, net.neuron_count(), source))
     return out
 
 
@@ -329,6 +482,123 @@ def joint_space(s: System) -> int:
         for v in m.prog.states:
             n *= domain_size(v.type)
     return n
+
+
+# ------------------------------------------------------------------ asserts
+
+@dataclass
+class AssertProof:
+    name: str
+    ok: bool
+    opened: list  # modules evaluated (in run order)
+    cut: list  # modules whose outputs were taken as any value of their type
+    cases: int
+    seconds: float
+    example: dict = None  # a failing case: the free values and what the opened modules output
+    note: str = ""
+
+
+class _TooBig(Exception):
+    pass
+
+
+def _abstraction(s: System, a: Assert, opened: set, limit: int):
+    """Free values (key -> type) of the abstraction with these modules opened."""
+    out_src = {o: src for o, src, _ in s.outputs}
+    order = [m for m in s.order if m in opened]
+    free = {}
+
+    def need(src):
+        if src[0] is None or src[0] not in opened:
+            free.setdefault(src, s.source_type(src))
+
+    for m in order:
+        prog = s.modules[m].prog
+        for v in prog.inputs:
+            need(s.wire_into(m, v.name).src)
+        for v in prog.states:
+            free[("state", m, v.name)] = v.type
+    for r in sorted(a.refs):
+        need(out_src[r] if r in out_src else (None, r))
+    n = 1
+    for t in free.values():
+        n *= domain_size(t)
+        if n > limit:
+            raise _TooBig(n)
+    return order, free, n
+
+
+def _check_assert(s: System, a: Assert, opened: set, limit: int):
+    """None if the property holds on the abstraction, else a failing case."""
+    import itertools
+    order, free, n = _abstraction(s, a, opened, limit)
+    keys = list(free)
+    engine = rules_engine(s)
+    out_src = {o: src for o, src, _ in s.outputs}
+    for combo in itertools.product(*(domain(free[k]) for k in keys)):
+        vals = dict(zip(keys, combo))
+        outs = {}
+        for m in order:
+            prog = s.modules[m].prog
+            ins = {}
+            for v in prog.inputs:
+                src = s.wire_into(m, v.name).src
+                ins[v.name] = vals[src] if src in vals else outs[src[0]][src[1]]
+            st = {v.name: vals[("state", m, v.name)] for v in prog.states}
+            outs[m], _ = engine(m, ins, st)
+        env = {}
+        for r in a.refs:
+            src = out_src.get(r, (None, r))
+            env[r] = vals[src] if src in vals else outs[src[0]][src[1]]
+        if not eval_cond(a.cond, env):
+            ex = {"property values": env}
+            ex["free"] = {(k[0] if k[0] is not None else "input") + "." + k[1] if k[0] != "state"
+                          else f"{k[1]}.state.{k[2]}": v for k, v in vals.items()}
+            ex["opened outputs"] = {m: outs[m] for m in order}
+            return ex, n
+    return None, n
+
+
+def prove_assert(s: System, a: Assert, limit: int = 300_000) -> AssertProof:
+    t0 = time.perf_counter()
+    opened, total = set(), 0
+    while True:
+        try:
+            ex, n = _check_assert(s, a, opened, limit)
+        except _TooBig:
+            ex, n = {"too big": True}, 0
+        total += n
+        if ex is None:
+            break
+        # open one more module: one that produces a value the abstraction cut, rule modules first,
+        # latest in the run order first, skipping those that make the case space too big
+        _, free, _ = _abstraction(s, a, opened, 1 << 62)
+        cands = {k[0] for k in free if k[0] not in (None, "state")}
+        cands = sorted(cands, key=lambda m: (s.modules[m].open, -s.order.index(m)))
+        for m in cands:
+            try:
+                _abstraction(s, a, opened | {m}, limit)
+            except _TooBig:
+                continue
+            opened.add(m)
+            break
+        else:
+            note = "" if "too big" not in ex else f"the abstraction passed {limit:,} cases"
+            if "too big" in ex:
+                ex = None
+            else:
+                note = ("cut values and states here range over their whole types, so the case may be unreachable; "
+                        f"opening the remaining modules would pass {limit:,} cases")
+            return AssertProof(a.name, False, [m for m in s.order if m in opened],
+                               [m for m in s.order if m not in opened], total, time.perf_counter() - t0, ex, note)
+    # drop opened modules the proof does not need (open modules first)
+    for m in sorted(opened, key=lambda m: (not s.modules[m].open, s.order.index(m))):
+        ex, n = _check_assert(s, a, opened - {m}, limit)
+        total += n
+        if ex is None:
+            opened.discard(m)
+    return AssertProof(a.name, True, [m for m in s.order if m in opened],
+                       [m for m in s.order if m not in opened], total, time.perf_counter() - t0)
 
 
 # ------------------------------------------------------------------ C export
@@ -367,6 +637,13 @@ def system_c(s: System, nets: dict, hybrid: bool = False, with_main: bool = Fals
     for m in s.order:
         prog = s.modules[m].prog
         name = f"{sn}_{cx._cident(m)}"
+        if s.modules[m].open:  # only weights: the "rules" version is the same network
+            body = cx.net_c(prog, nets[m], name, t)
+            if f"void {name}_net(const {t} *x" not in body:
+                raise ValueError(f"open module {m} needs wider integers than the system's {t}")
+            parts.append(f"/* ---- open module {m} ({os.path.basename(s.modules[m].net_path)}, clamped) ---- */\n"
+                         + body + f"void {name}_rules(const {t} *x, {t} *y) {{ {name}_net(x, y); }}\n")
+            continue
         hp = cx.hybrid(prog) if hybrid else None
         mc = cx.module_c(prog, nets[m], name, hybrid_parts=hp)
         # module_c starts with its own one-line comment and the same common header: drop both

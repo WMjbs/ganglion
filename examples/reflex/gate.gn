@@ -1,0 +1,11 @@
+// 출력 관문: 규칙 모듈(A). 차단이 오면 뇌가 무엇을 원하든 히터를 끈다.
+ganglion gate
+
+input  power : int[0..10]
+input  trip  : bool
+output heat  : int[0..10]
+output fan   : {off, low, high}
+
+rule trip       -> heat = 0,     fan = high
+rule power > 0  -> heat = power, fan = low
+else            -> heat = 0,     fan = off
