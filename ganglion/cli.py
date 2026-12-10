@@ -519,6 +519,21 @@ def cmd_recheck(args) -> int:
         return 1
 
 
+def cmd_view(args) -> int:
+    from .view import build_view
+    nets = {}
+    for item in args.net or []:
+        k, v = item.split("=", 1) if "=" in item else ("net", item)
+        nets[k.strip()] = v.strip()
+    html = build_view(args.file, world=args.world, nets=nets, prove=not args.no_prove)
+    stem = os.path.splitext(os.path.basename(args.file))[0]
+    out = args.output or f"{stem}_view.html"
+    with open(out, "w", encoding="utf-8", newline="\n") as f:
+        f.write(html)
+    print(f"wrote {out} ({len(html) // 1024} KB): open it in a browser")
+    return 0
+
+
 def main(argv=None) -> int:
     p = argparse.ArgumentParser(prog="ganglion", description="Compile rule programs into exact ReLU networks.")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -623,6 +638,14 @@ def main(argv=None) -> int:
     s = sub.add_parser("recheck", help="re-check a build certificate: hashes, proofs, regenerated outputs")
     s.add_argument("cert", help="NAME.cert.json written by build")
     s.set_defaults(fn=cmd_recheck)
+
+    s = sub.add_parser("view", help="an interactive HTML page: the proved networks running, wiring, asserts")
+    s.add_argument("file", help=".gn or .gns")
+    s.add_argument("--world", metavar="FILE.js", help="a world model closing the loop (see ganglion/view.py)")
+    s.add_argument("--net", action="append", metavar="[MODULE=]FILE.json", help="weights to use")
+    s.add_argument("--no-prove", action="store_true", help="skip the proofs (the page then shows no proof badges)")
+    s.add_argument("-o", "--output", metavar="FILE.html")
+    s.set_defaults(fn=cmd_view)
 
     s = sub.add_parser("fix", help="counterexample loop: an AI writes weights until Ganglion proves them")
     s.add_argument("file", help=".gn (rule program) or .gns (system; give --module)")

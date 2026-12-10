@@ -46,6 +46,7 @@ python examples/bms/simulate.py          # 5시간 하루, 규칙과 망을 나�
 python examples/bms/simulate.py --swap   # C 빌드 한 번, 충전 전략을 가중치 표로 바꿔 끼우기
 python examples/bms/m0_cycles.py         # Cortex-M0+ 사이클 (에뮬레이터)
 python -m ganglion build examples/bms/bms.gns --table   # 증명된 C + 가중치 표 + 증명 기록
+python -m ganglion view examples/bms/bms.gns --world examples/bms/pack_world.js -o bms.html   # 브라우저에서 직접 조작
 ```
 
 **시뮬레이션의 하루** (`simulate.py`, 10초 틱 1,800개)

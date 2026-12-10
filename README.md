@@ -122,6 +122,23 @@ ganglion recheck build/fan_ai/fan.cert.json             # 해시, 증명, 출력
   - C 실행 파일 하나에 충전 전략 8개(무작위 가중치 포함)를 가중치 표로 바꿔 끼워도 위반은 0이다.
 - **Cortex-M0+**: 한 틱에 855 사이클이고, 입력과 무관하게 같다(133 MHz에서 6.4 µs).
 
+## 눈으로 보기: `view` (어떤 규칙·시스템이든 인터랙티브 페이지로)
+```bash
+python -m ganglion view examples/thermostat.gn                                          # → thermostat_view.html
+python -m ganglion view examples/bms/bms.gns --world examples/bms/pack_world.js -o bms.html # 세계 모델로 폐회로
+```
+- 페이지는 HTML 한 장이고 외부 파일이 필요 없다. 브라우저가 **증명된 가중치 그대로** 정수(BigInt)로 계산한다.
+  - 같은 틱을 규칙(인터프리터)으로도 계산해서 "규칙 = 망"을 매 틱 표시한다.
+  - 엔진이 Python과 틱 단위로 같은지는 node로 검사한다([tests/test_view.py](tests/test_view.py)).
+- 선언에서 자동으로 만드는 것:
+  - 입력 위젯: int는 슬라이더, bool은 토글과 "한 틱만" 버튼, 열거형은 버튼.
+  - 배선도: 모듈마다 입력·상태·출력을 실시간으로 표시.
+  - 시간 그래프.
+  - assert 표시등: 증명 범위 배지와 위반 횟수.
+  - 열린 모듈의 가중치 파일 교체: 교체하면 "이 가중치에 대해 증명"된 assert는 증명이 없어졌다고 표시한다.
+- 세계 모델(`--world`, JS 한 파일)은 선택 사항이다. `controls`, `init`, `sense`, `step`, `panel`을 정의하면 폐회로가 된다. 예: [pack_world.js](examples/bms/pack_world.js).
+- 주소 끝에 `#ticks=200`을 붙이면 200틱을 돈 상태로 열린다.
+
 ## 한 번에: `build` (규칙 → 증명된 C + 증명 기록)
 ```bash
 python -m ganglion build examples/thermostat.gn                  # 컴파일러가 가중치 → 증명 → build/thermostat/
