@@ -1,0 +1,21 @@
+{
+ "problem": "trap_default",
+ "run": 2,
+ "proved": true,
+ "seconds": 83.3,
+ "neurons": 13,
+ "layers": 1,
+ "rounds": [
+  {
+   "n": 1,
+   "status": "proved",
+   "summary": "VERIFIED: matches the rules on all 900 cases",
+   "neurons": 13,
+   "wrong_cases": 0,
+   "space": 900,
+   "tools": "",
+   "author_seconds": 83.3,
+   "error": ""
+  }
+ ]
+}

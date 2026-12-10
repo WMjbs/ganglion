@@ -1,0 +1,21 @@
+{
+ "problem": "logic_l1",
+ "run": 1,
+ "proved": true,
+ "seconds": 91.6,
+ "neurons": 14,
+ "layers": 2,
+ "rounds": [
+  {
+   "n": 1,
+   "status": "proved",
+   "summary": "VERIFIED: matches the rules on all 1440 cases",
+   "neurons": 14,
+   "wrong_cases": 0,
+   "space": 1440,
+   "tools": "",
+   "author_seconds": 91.6,
+   "error": ""
+  }
+ ]
+}

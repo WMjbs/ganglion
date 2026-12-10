@@ -1,0 +1,18 @@
+ganglion arith_l4
+input  go : bool
+input  a : int[0..12]
+input  b : int[0..6]
+input  c : int[-3..3]
+state  s0 : int[0..12] = 0
+state  s1 : int[0..12] = 0
+output y : int[-12..24] = 0
+output alarm : bool = false
+rule (3*a < (b) / 3 + 2 && !go) -> y = 3*s0 + 2*c
+rule - s0 + a + b*a >= - c + 3 -> s0 = s0 - a, s1 = s1 - (s0) / 2, y = (c + a + b*s1) / 2
+rule s0 + 2*b <= (2*a) / 4 + 0 -> s0 = 0, y = b + s1
+rule (s1 + c) / 3 != a + 1 -> s1 = s1 + (2*c + s0*a) / 3, alarm = true
+rule !go -> s0 = s0 + s1, s1 = 0, y = 2*a + s0
+rule (c + b > 3*b + s0*a + 1 && !go) -> s0 = s0 + 2*b, s1 = s1 - a, y = 2*b + a, alarm = true
+rule - b + s0 != (c) / 3 + 0 -> alarm = true
+rule (- b != b + 0 && !go) -> s0 = 0, s1 = s1 + c, y = c - s1, alarm = true
+else -> s0 = s0 + c, y = 3*s1 + a + s1*b

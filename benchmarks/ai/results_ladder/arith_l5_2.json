@@ -1,0 +1,32 @@
+{
+ "problem": "arith_l5",
+ "run": 2,
+ "proved": true,
+ "seconds": 646.9,
+ "neurons": 92,
+ "layers": 4,
+ "rounds": [
+  {
+   "n": 1,
+   "status": "wrong",
+   "summary": "wrong on 45573 of 215306 cases",
+   "neurons": 102,
+   "wrong_cases": 45573,
+   "space": 215306,
+   "tools": "",
+   "author_seconds": 333.5,
+   "error": ""
+  },
+  {
+   "n": 2,
+   "status": "proved",
+   "summary": "VERIFIED: matches the rules on all 215306 cases",
+   "neurons": 92,
+   "wrong_cases": 0,
+   "space": 215306,
+   "tools": "",
+   "author_seconds": 306.8,
+   "error": ""
+  }
+ ]
+}

@@ -1,0 +1,21 @@
+{
+ "problem": "arith_l2",
+ "run": 2,
+ "proved": true,
+ "seconds": 132.4,
+ "neurons": 14,
+ "layers": 2,
+ "rounds": [
+  {
+   "n": 1,
+   "status": "proved",
+   "summary": "VERIFIED: matches the rules on all 7000 cases",
+   "neurons": 14,
+   "wrong_cases": 0,
+   "space": 7000,
+   "tools": "",
+   "author_seconds": 132.3,
+   "error": ""
+  }
+ ]
+}

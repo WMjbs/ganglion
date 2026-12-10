@@ -1,0 +1,54 @@
+{
+ "problem": "logic_l4",
+ "run": 2,
+ "proved": false,
+ "seconds": 1441.1,
+ "neurons": null,
+ "layers": null,
+ "rounds": [
+  {
+   "n": 1,
+   "status": "wrong",
+   "summary": "wrong on 17130 of 36864 cases",
+   "neurons": 123,
+   "wrong_cases": 17130,
+   "space": 36864,
+   "tools": "9 (\"C:\\\\WINDOWS\\\\System32\\\\WindowsPowerShell\\\\v1.0\\\\powershell.exe\" -Command 'python -B -c \"import scipy; print(scipy.__ver; \"C:\\\\WINDOWS\\\\System32\\\\WindowsPowerShell\\\\v1.0\\\\powershell.exe\" -Command 'Get-Command python, node, rg | Select-Object ; \"C:\\\\WINDOWS\\\\System32\\\\WindowsPowerShell\\\\v1.0\\\\powershell.exe\" -Command \"@'\n\nimport numpy as np\nfrom scipy.optimize im; \"C:\\\\WINDOWS\\\\System32\\\\WindowsPowerShell\\\\v1.0\\\\powershell.exe\" -Command \"@'\n\nimport numpy as np\nfrom scipy.optimize im; \"C:\\\\WINDOWS\\\\System32\\\\WindowsPowerShell\\\\v1.0\\\\powershell.exe\" -Command \"@'\n\nimport numpy as np\nfrom scipy.optimize im ...)",
+   "author_seconds": 509.3,
+   "error": ""
+  },
+  {
+   "n": 2,
+   "status": "wrong",
+   "summary": "wrong on 100 of 36864 cases",
+   "neurons": 112,
+   "wrong_cases": 100,
+   "space": 36864,
+   "tools": "",
+   "author_seconds": 409.0,
+   "error": ""
+  },
+  {
+   "n": 3,
+   "status": "wrong",
+   "summary": "wrong on 8148 of 36864 cases",
+   "neurons": 110,
+   "wrong_cases": 8148,
+   "space": 36864,
+   "tools": "",
+   "author_seconds": 517.4,
+   "error": ""
+  },
+  {
+   "n": 4,
+   "status": "author_error",
+   "summary": "author failed",
+   "neurons": 0,
+   "wrong_cases": 0,
+   "space": 0,
+   "tools": "",
+   "author_seconds": 0.0,
+   "error": "codex exec failed (1): WARNING: This thread is configured to ask a human for approval. `codex exec` runs non-interactively and immediately rejects approval requests it receives.\n- To review requests yourself, run this turn from the TUI.\n- To change the thread's saved reviewer, pass `--config 'approv"
+  }
+ ]
+}

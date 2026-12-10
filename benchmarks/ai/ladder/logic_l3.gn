@@ -1,0 +1,27 @@
+ganglion logic_l3
+input  x0 : int[0..9]
+input  x1 : int[0..5]
+input  x2 : int[0..7]
+input  b0 : bool
+input  b1 : bool
+input  e : {p, q, r}
+state  m : {idle, run, hold} = idle
+output o : {A, B, C, D} = A
+output flag : bool = false
+output lvl : int[0..9] = 0
+rule !b0 && x0 == 4 -> o = B
+rule m != run && !(m != run && x1 != 3) && x0 == 7 -> o = A, flag = true, lvl = 8
+rule !b0 && m == idle && !(x0 > 4 && x0 <= 4) -> o = D, flag = true, lvl = 3, m = idle
+rule x1 != 3 && (m == hold || x1 < 3) -> flag = true, lvl = 8
+rule x2 == 4 && (b0 || x2 >= 2) && (x0 == 1 || m == run) -> o = D, flag = true, lvl = 2
+rule e == q && !b0 && x2 < 3 -> flag = false, lvl = 2
+rule x0 > 7 && e != r -> o = D, m = run
+rule e == r && (x1 != 4 || x1 > 3) && x2 >= 6 -> flag = true, lvl = 8
+rule x2 >= 1 && (x1 > 4 || b1) && x2 >= 3 -> o = B, flag = true, lvl = 2
+rule (x0 != 2 || x0 > 2) && (x2 >= 4 || b1) && (x0 <= 8 || m == hold) -> flag = true, lvl = 9, m = hold
+rule b1 && x2 > 5 -> o = B, flag = false, m = idle
+rule e == r && x2 < 1 -> o = C, lvl = 3
+rule x1 == 4 && (x0 != 7 || x2 != 1) -> o = C, flag = false, lvl = 7
+rule (x2 == 1 || x0 != 2) && !(b0 && x2 >= 5) -> o = A, flag = false, lvl = 7, m = run
+rule x1 < 1 && (m != idle || !b1) -> flag = true, lvl = 3
+rule (x2 > 5 || x2 > 6) && (e != q || x0 > 3) && !b0 -> o = C, lvl = 9, m = hold

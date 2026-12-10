@@ -1,0 +1,11 @@
+ganglion arith_l1
+input  go : bool
+input  a : int[0..9]
+input  b : int[0..4]
+state  s0 : int[0..9] = 0
+output y : int[-9..18] = 0
+output alarm : bool = false
+rule b + a > s0 + 1 -> s0 = s0 - a, y = s0 + b
+rule (- b != b + 2 && go) -> s0 = s0 + s0, y = b - s0
+rule go -> s0 = 0, y = s0 + b
+else -> y = - a + s0, alarm = true

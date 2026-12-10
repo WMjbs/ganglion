@@ -1,0 +1,17 @@
+ganglion logic_l2
+input  x0 : int[0..9]
+input  x1 : int[0..5]
+input  b0 : bool
+input  b1 : bool
+input  e : {p, q, r}
+state  m : {idle, run, hold} = idle
+output o : {A, B, C, D} = A
+output flag : bool = false
+rule x0 == 3 && x0 < 7 && (m != run || b1) -> o = B, flag = false
+rule x1 <= 2 && x0 <= 5 -> o = D, flag = false
+rule (x1 == 4 || b1) && e != q -> m = idle
+rule (b0 || x0 != 3) && x0 <= 4 && e != r -> o = A, flag = false, m = hold
+rule !(x0 == 6 && x0 >= 3) && m == hold -> o = B, m = idle
+rule !(x0 < 1 && e != q) && x0 > 3 && x0 < 8 -> flag = true
+rule x1 == 4 && m == run -> o = B
+rule x1 <= 3 && !(x1 < 3 && e != p) && e != r -> o = B, flag = true, m = idle

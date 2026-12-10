@@ -1,0 +1,100 @@
+{
+ "logic_l1": {
+  "file": "benchmarks/ai/ladder/logic_l1.gn",
+  "kind": "logic level 1",
+  "space": 1440,
+  "rules": 5,
+  "live_rules": 1.0
+ },
+ "arith_l1": {
+  "file": "benchmarks/ai/ladder/arith_l1.gn",
+  "kind": "arith level 1",
+  "space": 1000,
+  "rules": 4,
+  "live_rules": 0.75
+ },
+ "logic_l2": {
+  "file": "benchmarks/ai/ladder/logic_l2.gn",
+  "kind": "logic level 2",
+  "space": 2160,
+  "rules": 8,
+  "live_rules": 1.0
+ },
+ "arith_l2": {
+  "file": "benchmarks/ai/ladder/arith_l2.gn",
+  "kind": "arith level 2",
+  "space": 7000,
+  "rules": 6,
+  "live_rules": 0.83
+ },
+ "logic_l3": {
+  "file": "benchmarks/ai/ladder/logic_l3.gn",
+  "kind": "logic level 3",
+  "space": 17280,
+  "rules": 16,
+  "live_rules": 0.88
+ },
+ "arith_l3": {
+  "file": "benchmarks/ai/ladder/arith_l3.gn",
+  "kind": "arith level 3",
+  "space": 215306,
+  "rules": 7,
+  "live_rules": 0.71
+ },
+ "logic_l4": {
+  "file": "benchmarks/ai/ladder/logic_l4.gn",
+  "kind": "logic level 4",
+  "space": 36864,
+  "rules": 33,
+  "live_rules": 0.91
+ },
+ "arith_l4": {
+  "file": "benchmarks/ai/ladder/arith_l4.gn",
+  "kind": "arith level 4",
+  "space": 215306,
+  "rules": 9,
+  "live_rules": 0.78
+ },
+ "logic_l5": {
+  "file": "benchmarks/ai/ladder/logic_l5.gn",
+  "kind": "logic level 5",
+  "space": 432000,
+  "rules": 64,
+  "live_rules": 0.7
+ },
+ "arith_l5": {
+  "file": "benchmarks/ai/ladder/arith_l5.gn",
+  "kind": "arith level 5",
+  "space": 215306,
+  "rules": 11,
+  "live_rules": 0.73
+ },
+ "trap_saturate": {
+  "file": "benchmarks/ai/ladder/trap_saturate.gn",
+  "kind": "trap: Assignments saturate at the declared range: count stops at 0 and 20, n",
+  "space": 56784,
+  "rules": 3,
+  "live_rules": 1.0
+ },
+ "trap_floor": {
+  "file": "benchmarks/ai/ladder/trap_floor.gn",
+  "kind": "trap: Floor division rounds toward minus infinity, also for negatives; ceili",
+  "space": 650,
+  "rules": 3,
+  "live_rules": 1.0
+ },
+ "trap_default": {
+  "file": "benchmarks/ai/ladder/trap_default.gn",
+  "kind": "trap: An output not assigned by the chosen rule takes its DEFAULT (not its l",
+  "space": 900,
+  "rules": 4,
+  "live_rules": 1.0
+ },
+ "trap_shadow": {
+  "file": "benchmarks/ai/ladder/trap_shadow.gn",
+  "kind": "trap: First true rule wins: later rules are partly shadowed; only boundary c",
+  "space": 1922,
+  "rules": 7,
+  "live_rules": 1.0
+ }
+}

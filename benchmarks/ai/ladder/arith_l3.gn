@@ -1,0 +1,16 @@
+ganglion arith_l3
+input  go : bool
+input  a : int[0..12]
+input  b : int[0..6]
+input  c : int[-3..3]
+state  s0 : int[0..12] = 0
+state  s1 : int[0..12] = 0
+output y : int[-12..24] = 0
+output alarm : bool = false
+rule a <= 3*s0 + 0 -> s0 = 0
+rule 2*s1 <= s0 + 4 -> s0 = s0 + b, y = a + c, alarm = true
+rule !go -> s0 = s0 - s1, y = s0 - s1, alarm = true
+rule 3*s0 >= - b + 3 -> s1 = s1 + 2*s1, y = a + s0
+rule go -> s0 = s0 + a
+rule - s0 >= 3*s0 + 0 -> s0 = s0 + b, y = 2*c + b, alarm = true
+else -> s0 = 0, y = 2*a + 2*b

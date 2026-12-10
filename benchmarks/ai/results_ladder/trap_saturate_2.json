@@ -1,0 +1,21 @@
+{
+ "problem": "trap_saturate",
+ "run": 2,
+ "proved": true,
+ "seconds": 108.0,
+ "neurons": 10,
+ "layers": 2,
+ "rounds": [
+  {
+   "n": 1,
+   "status": "proved",
+   "summary": "VERIFIED: matches the rules on all 56784 cases",
+   "neurons": 10,
+   "wrong_cases": 0,
+   "space": 56784,
+   "tools": "",
+   "author_seconds": 107.5,
+   "error": ""
+  }
+ ]
+}

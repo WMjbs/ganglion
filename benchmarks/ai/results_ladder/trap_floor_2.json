@@ -1,0 +1,21 @@
+{
+ "problem": "trap_floor",
+ "run": 2,
+ "proved": true,
+ "seconds": 166.6,
+ "neurons": 38,
+ "layers": 3,
+ "rounds": [
+  {
+   "n": 1,
+   "status": "proved",
+   "summary": "VERIFIED: matches the rules on all 650 cases",
+   "neurons": 38,
+   "wrong_cases": 0,
+   "space": 650,
+   "tools": "",
+   "author_seconds": 166.6,
+   "error": ""
+  }
+ ]
+}

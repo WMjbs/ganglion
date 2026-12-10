@@ -1,0 +1,12 @@
+ganglion logic_l1
+input  x0 : int[0..7]
+input  x1 : int[0..9]
+input  b0 : bool
+input  e : {p, q, r}
+state  m : {idle, run, hold} = idle
+output o : {A, B, C, D} = A
+rule x0 == 4 -> o = B, m = run
+rule x1 <= 1 -> o = D, m = hold
+rule x1 != 4 && x0 > 2 -> o = A, m = idle
+rule e == p && x0 <= 3 -> o = A, m = run
+else -> o = D, m = idle

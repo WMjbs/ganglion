@@ -1,0 +1,20 @@
+ganglion arith_l5
+input  go : bool
+input  a : int[0..12]
+input  b : int[0..6]
+input  c : int[-3..3]
+state  s0 : int[0..12] = 0
+state  s1 : int[0..12] = 0
+output y : int[-12..24] = 0
+output alarm : bool = false
+rule c - s1 >= s1 + 3 -> s1 = 0, y = 3*c + 3*s1, alarm = true
+rule (s1) / 2 < (a) / 4 + 1 -> s1 = s1 - (2*c) / 2, y = (c + s1 + s1*b) / 2
+rule 3*s0 + c > c + 3 -> s0 = s0 + (c) / 2, s1 = 0, y = - a + s1
+rule (b + a) / 2 >= 2*s1 + 2 -> s0 = 0, y = (- s0 + s1) / 2, alarm = true
+rule (c - b != - a + 1 && !go) -> s0 = s0 + (2*b) / 3, s1 = s1 + (- s0) / 4, y = 3*s1 + 3*b
+rule 3*b - s1 >= - a + 1 -> s0 = 0, s1 = s1 - c, y = (s0 + b) / 2, alarm = true
+rule ((s1 + 3*a) / 4 >= (s0 + b*s0) / 3 + 1 && go) -> s1 = s1 + (s0) / 2, alarm = true
+rule (- s1) / 4 > (a) / 3 + 3 -> s1 = s1 + (2*s0) / 3
+rule go -> s1 = s1 + (- b) / 4, y = a + c, alarm = true
+rule (s0 <= 2*a + 2 && go) -> alarm = true
+else -> s0 = 0, s1 = 0, y = (3*s0 + b) / 4, alarm = true

@@ -1,0 +1,14 @@
+// First true rule wins: later rules are partly shadowed; only boundary cases reach them.
+ganglion trap_shadow
+input  t : int[0..30]
+input  h : int[0..30]
+input  manual : bool
+output act : {none, heat, cool, fan, lock} = none
+output lvl : int[0..3] = 0
+rule t <= 10 || h >= 28          -> act = heat, lvl = 3
+rule t >= 25 && !manual          -> act = cool, lvl = 2
+rule t <= 12 && h <= 5           -> act = lock, lvl = 3
+rule manual && t >= 25 && h < 28 -> act = fan, lvl = 1
+rule t + h >= 45                 -> act = cool, lvl = 1
+rule t == 11 || t == 12          -> act = fan
+rule h > t                       -> lvl = 1

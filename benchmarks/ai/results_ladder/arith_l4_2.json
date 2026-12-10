@@ -1,0 +1,32 @@
+{
+ "problem": "arith_l4",
+ "run": 2,
+ "proved": true,
+ "seconds": 750.6,
+ "neurons": 112,
+ "layers": 7,
+ "rounds": [
+  {
+   "n": 1,
+   "status": "wrong",
+   "summary": "wrong on 2701 of 215306 cases",
+   "neurons": 115,
+   "wrong_cases": 2701,
+   "space": 215306,
+   "tools": "",
+   "author_seconds": 434.0,
+   "error": ""
+  },
+  {
+   "n": 2,
+   "status": "proved",
+   "summary": "VERIFIED: matches the rules on all 215306 cases",
+   "neurons": 112,
+   "wrong_cases": 0,
+   "space": 215306,
+   "tools": "",
+   "author_seconds": 309.5,
+   "error": ""
+  }
+ ]
+}

@@ -1,0 +1,45 @@
+ganglion logic_l4
+input  x0 : int[0..7]
+input  x1 : int[0..7]
+input  x2 : int[0..7]
+input  b0 : bool
+input  b1 : bool
+input  b2 : bool
+input  e : {p, q, r}
+state  m : {idle, run, hold} = idle
+output o : {A, B, C, D} = A
+output flag : bool = false
+output lvl : int[0..9] = 0
+rule b1 && (x0 > 1 || x2 != 5) && m == run -> o = D, lvl = 1, m = idle
+rule b2 && e != r && x2 != 4 && x0 == 6 -> o = C, flag = false, lvl = 4
+rule !b2 && x1 < 5 && m == hold -> lvl = 5
+rule (x0 != 6 || x2 < 5) && (x2 < 1 || x1 == 3) && (b1 || !b0) -> o = B, flag = false, m = idle
+rule !b0 && b1 && (m == run || m == run) && x0 <= 2 -> flag = false, lvl = 8
+rule (x0 == 1 || x1 == 5) && b1 && (e != p || x2 <= 1) && x0 < 3 -> o = B, flag = false, lvl = 1, m = idle
+rule x2 == 6 && (x2 > 4 || x0 == 5) && x1 >= 5 && x0 < 1 -> o = B, flag = false, lvl = 3
+rule x2 > 3 && m == hold && x0 != 4 -> o = C, flag = true, lvl = 5
+rule e != p && e == q && x2 <= 6 && m == run -> o = B, flag = false, lvl = 0, m = run
+rule e == r && (x1 > 1 || m != idle) && (x1 < 2 || x0 == 2) && (x0 >= 5 || x2 <= 4) -> o = D, flag = true, m = run
+rule x0 == 2 && x1 > 1 && !b2 -> flag = true, lvl = 0
+rule m != hold && m != hold && x0 <= 3 -> flag = true, lvl = 9
+rule !b1 && m != hold && x1 < 1 && x1 != 4 -> o = D, flag = true, lvl = 0, m = idle
+rule m == hold && m == run && x1 >= 5 && !(x2 != 6 && x2 > 4) -> lvl = 0, m = hold
+rule e != p && (e != r || b0) && (e == r || b0) -> o = B, flag = true, lvl = 2
+rule !b2 && x0 < 4 && b0 -> o = B
+rule x2 != 2 && e != q && b1 -> flag = true, m = idle
+rule x1 != 6 && x0 < 5 && !(m != idle && x1 == 1) -> flag = true, lvl = 0
+rule !b2 && m == run && (m != idle || x2 <= 2) -> o = B, lvl = 6
+rule !b2 && (x0 == 2 || !b1) && b2 && e != q -> o = D, flag = true, lvl = 8
+rule x0 != 5 && m == idle && x0 != 5 -> flag = true, m = idle
+rule e == q && x0 < 2 && m != run && x0 > 6 -> o = C, flag = false, lvl = 4, m = run
+rule e != r && b0 && e != q && (m == hold || x1 == 5) -> o = C, lvl = 3, m = run
+rule (e == q || e != p) && !(x2 == 1 && x1 <= 6) && m != hold && (e == q || x2 != 2) -> o = B, flag = false, lvl = 6
+rule (e == r || !b0) && x2 >= 4 && x2 != 5 -> o = C, m = idle
+rule b1 && (x0 > 3 || !b1) && x2 >= 5 && x0 <= 4 -> o = A, flag = true, m = run
+rule x2 > 6 && x0 != 6 && (x1 >= 1 || b1) && x1 > 2 -> o = D, lvl = 4, m = idle
+rule x0 <= 2 && !b0 && !b0 && (b0 || x1 < 5) -> o = B, flag = false, lvl = 8, m = hold
+rule (x2 > 6 || x2 != 5) && e != q && x2 > 5 -> o = D, flag = false, lvl = 6
+rule !(x2 != 5 && x1 != 3) && x0 != 3 && (b1 || x1 >= 2) && x1 > 4 -> o = B, flag = true, lvl = 1
+rule e != q && (x2 != 2 || e == r) && x1 <= 3 -> o = C, flag = false, lvl = 5, m = hold
+rule x2 < 4 && x1 >= 2 && e == q && e == q -> o = B, flag = true, lvl = 7
+else -> o = C, flag = true, lvl = 2
