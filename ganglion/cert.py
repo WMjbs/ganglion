@@ -26,6 +26,7 @@ from .ast import IntT
 from .build import file_digest
 
 FORMAT = "ganglion-cert/2"
+EXHAUSTIVE_MAX = 10_000_000  # module cases a checker compares one by one; past it, a box tree
 SPEC = "1.0-draft"
 
 
@@ -83,8 +84,18 @@ class _Certifier:
                 path = os.path.join(self.out, "nets", f"{p.module}.json")
                 nets[p.module].save(path)
                 net_file = self.add_file(path)
-            self.claims.append({"kind": "module", "module": p.module, "net": net_file,
-                                "evidence": "exhaustive" if p.method == "exhaustive" else "solver"})
+            claim = {"kind": "module", "module": p.module, "net": net_file, "evidence": "exhaustive"}
+            if p.space > EXHAUSTIVE_MAX:  # too many cases for a checker to compare: a box tree, else the solvers
+                from .boxcert import certify_module
+                os.makedirs(os.path.join(self.out, "boxes"), exist_ok=True)
+                path = os.path.join(self.out, "boxes", f"{p.module}.boxes.gz")
+                n = certify_module(mod.prog, nets[p.module], path)
+                if n is None:
+                    claim["evidence"] = "solver"
+                else:
+                    claim.update(evidence="boxes", boxes=self.add_file(path))
+                    self.log(f"  module {p.module}: {n:,} boxes")
+            self.claims.append(claim)
         for a in s.asserts:
             r = S.prove_assert(s, a, limit=self.assert_limit)
             if r.ok:

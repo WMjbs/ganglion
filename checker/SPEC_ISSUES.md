@@ -20,3 +20,12 @@
 | §8.6, §9.3 | **Zero-wait witnesses and failure evidence** | Measure the longest counted run over the complete witness. An empty witness has length zero. For a failed response, a nonempty `cycle` selects the lasso proof and the state comparison omits the previous counted bit as §9.3 specifies. A finite trace must exceed a declared bound. The rules establish exact `worst` for holding claims, and establish failure from the trace or lasso for failed claims. |
 | §9.1, §9.4 | **Partial acceptance and preflight reporting** | Accept when no claim or preflight check is rejected, including certificates with skipped claims or no claims. Under a preflight failure, mark each listed claim rejected with the shared reason. If the claim list is unavailable or empty, produce one preflight diagnostic. Accept optional metadata and draw conclusions only for claims individually checked. |
 
+
+## Task 2 specification update
+
+| Section | Issue | Decision and rationale |
+| --- | --- | --- |
+| §9.3 | **Box split index and integer spelling** | The split dimension's index origin and the integer text grammar are implicit. Use zero-based indices in input-then-state order and accept optionally signed decimal integers separated by ASCII whitespace. The supplied trees use dimension 0, and this integer spelling matches the checker's other evidence formats. |
+| §2.4–2.6, §9.3 | **Box expression normalization** | The interval rules leave the point at which algebraic simplification applies implicit. Use the §2.4 normalized terms for arithmetic comparisons. For assignments, propagate intervals over the written expression and require the variables of written products and floor divisions to be fixed when the expression survives saturation. A scalar coefficient on one variable is linear. This follows §9.3's instruction to use the assignment expression as written when its interval lies inside the target range. |
+
+The revised §2.4 explicitly settles the earlier GCD question. A nondivisible threshold now rejects both `==` and `!=`. The revised §9.3 lists the module `net` field, and the current `thermal_guard` manifest uses the stored-byte hashes for all gzip evidence.

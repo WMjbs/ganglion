@@ -92,24 +92,53 @@ class Integer:
     read: object
     lo: int
     hi: int
+    interval: object
 
 
 def number(value):
-    return Integer(lambda _: value, value, value)
+    return Integer(lambda _: value, value, value, lambda _: (value, value))
+
+
+def variable(name, domain):
+    get = operator.itemgetter(name)
+    return Integer(get, domain.lo, domain.hi, get)
 
 
 def arithmetic(op, lhs, rhs):
     if op is operator.add:
         lo, hi = lhs.lo + rhs.lo, lhs.hi + rhs.hi
+    elif op is operator.sub:
+        lo, hi = lhs.lo - rhs.hi, lhs.hi - rhs.lo
     elif op is operator.mul:
         edges = [a * b for a in (lhs.lo, lhs.hi) for b in (rhs.lo, rhs.hi)]
         lo, hi = min(edges), max(edges)
     else:
         lo, hi = lhs.lo // rhs.lo, lhs.hi // rhs.lo
-    if fits(min(lo, lhs.lo, rhs.lo), max(hi, lhs.hi, rhs.hi)):
-        return Integer(lambda env: op(lhs.read(env), rhs.read(env)), lo, hi)
-    return Integer(lambda env: op(np.asarray(lhs.read(env), dtype=object),
-                                  np.asarray(rhs.read(env), dtype=object)), lo, hi)
+    safe = fits(min(lo, lhs.lo, rhs.lo), max(hi, lhs.hi, rhs.hi))
+
+    def interval(env):
+        a, b = lhs.interval(env)
+        c, d = rhs.interval(env)
+        if not safe:
+            a, b, c, d = (np.asarray(value, dtype=object) for value in (a, b, c, d))
+        if op is operator.add:
+            return a + c, b + d
+        if op is operator.sub:
+            return a - d, b - c
+        if op is operator.floordiv:
+            return a // c, b // c
+        if lhs.lo == lhs.hi:
+            return (a * c, a * d) if lhs.lo >= 0 else (a * d, a * c)
+        ac, ad, bc, bd = a * c, a * d, b * c, b * d
+        return np.minimum(np.minimum(ac, ad), np.minimum(bc, bd)), np.maximum(
+            np.maximum(ac, ad), np.maximum(bc, bd))
+
+    if safe:
+        read = lambda env: op(lhs.read(env), rhs.read(env))
+    else:
+        read = lambda env: op(np.asarray(lhs.read(env), dtype=object),
+                              np.asarray(rhs.read(env), dtype=object))
+    return Integer(read, lo, hi, interval)
 
 
 def linear(raw, scope):
@@ -180,8 +209,7 @@ def integer_expression(const, terms, scope):
         if term[0] == "product":
             value = number(coef)
             for name in term[1]:
-                domain = scope[name]
-                ref = Integer(operator.itemgetter(name), domain.lo, domain.hi)
+                ref = variable(name, scope[name])
                 value = ref if value.lo == value.hi == 1 else arithmetic(operator.mul, value, ref)
         else:
             _, offset, numerator, divisor = term
@@ -195,6 +223,36 @@ def integer_expression(const, terms, scope):
 
 COMPARE = {"==": operator.eq, "!=": operator.ne, ">=": operator.ge}
 COMPARISONS = ("==", "!=", "<", "<=", ">", ">=")
+
+
+@dataclass(frozen=True)
+class Condition:
+    read: object
+    truth: object = None
+
+    def __call__(self, env):
+        return self.read(env)
+
+
+def predicate(expr, op, threshold):
+    safe = fits(min(expr.lo, threshold), max(expr.hi, threshold))
+    compare = COMPARE[op]
+
+    def truth(env):
+        lo, hi = expr.interval(env)
+        if not safe:
+            lo, hi = np.asarray(lo, dtype=object), np.asarray(hi, dtype=object)
+        if op == ">=":
+            return np.where(lo >= threshold, 1, np.where(hi < threshold, -1, 0))
+        equal = np.where((lo == threshold) & (hi == threshold), 1,
+                         np.where((hi < threshold) | (lo > threshold), -1, 0))
+        return equal if op == "==" else -equal
+
+    if safe:
+        read = lambda env: compare(expr.read(env), threshold)
+    else:
+        read = lambda env: compare(np.asarray(expr.read(env), dtype=object), threshold)
+    return Condition(read, truth)
 
 
 def lookup(scope, key, kind):
@@ -321,20 +379,22 @@ class Parser:
         result = self.conjunction()
         while self.take("||"):
             rhs = self.conjunction()
-            result = lambda env, a=result, b=rhs: np.logical_or(a(env), b(env))
+            result = Condition(lambda env, a=result, b=rhs: np.logical_or(a(env), b(env)),
+                               lambda env, a=result, b=rhs: np.maximum(a.truth(env), b.truth(env)))
         return result
 
     def conjunction(self):
         result = self.unary()
         while self.take("&&"):
             rhs = self.unary()
-            result = lambda env, a=result, b=rhs: np.logical_and(a(env), b(env))
+            result = Condition(lambda env, a=result, b=rhs: np.logical_and(a(env), b(env)),
+                               lambda env, a=result, b=rhs: np.minimum(a.truth(env), b.truth(env)))
         return result
 
     def unary(self):
         if self.take("!"):
             child = self.unary()
-            return lambda env: np.logical_not(child(env))
+            return Condition(lambda env: np.logical_not(child(env)), lambda env: -child.truth(env))
         if self.peek() == "(":
             start = self.index
             count = len(self.monitors) if self.monitors is not None else 0
@@ -354,7 +414,7 @@ class Parser:
         if self.monitors is not None:
             if self.peek() in ("true", "false"):
                 value = self.pop() == "true"
-                return lambda _: value
+                return Condition(lambda _: value)
             if (self.peek() in ("prev", "held", "once", "since")
                     and self.tokens[self.index+1:self.index+2] == ["("]):
                 return self.monitor()
@@ -366,14 +426,13 @@ class Parser:
         if self.peek() not in COMPARISONS:
             require(domain == BOOL, "bare condition requires a bool variable")
             self.references.add(lhs[1])
-            return operator.itemgetter(lhs[1])
+            return predicate(variable(lhs[1], domain), "==", 1)
         op = self.pop()
         if domain is not None and domain.kind != "int":
             require(op in ("==", "!="), "bool and enum comparisons require == or !=")
             value = self.discrete(domain, self.pop())
             self.references.add(lhs[1])
-            get, compare = operator.itemgetter(lhs[1]), COMPARE[op]
-            return lambda env: compare(get(env), value)
+            return predicate(variable(lhs[1], domain), op, value)
         rhs = self.lin()
         if op in ("<", "<="):
             lhs, rhs = rhs, lhs
@@ -381,17 +440,12 @@ class Parser:
         require(terms, "arithmetic comparison has no variable terms")
         gcd = math.gcd(*terms.values())
         threshold = int(op in ("<", ">")) - const
-        if op == "==":
+        if op in ("==", "!="):
             require(threshold % gcd == 0, "arithmetic equality has no integer solution")
-        if op == "!=" and threshold % gcd:
-            return lambda _: True
         threshold = -(-threshold // gcd)
         self.references.update(term_variables(terms))
         result = integer_expression(0, {term: coef // gcd for term, coef in terms.items()}, self.scope)
-        compare = COMPARE.get(op, operator.ge)
-        if fits(min(result.lo, threshold), max(result.hi, threshold)):
-            return lambda env: compare(result.read(env), threshold)
-        return lambda env: compare(np.asarray(result.read(env), dtype=object), threshold)
+        return predicate(result, op if op in COMPARE else ">=", threshold)
 
     def monitor(self):
         kind = self.pop()
@@ -411,7 +465,7 @@ class Parser:
         self.expect(")")
         key = (len(self.monitors),)
         self.monitors.append(Monitor(key, kind, limit, first, second))
-        return operator.itemgetter(key)
+        return Condition(operator.itemgetter(key))
 
 
 @dataclass
@@ -446,6 +500,12 @@ class Monitor:
         return column(ints(0, self.limit), next_value, count)
 
 
+@dataclass(frozen=True)
+class Assignment:
+    read: object
+    raw: tuple = None
+
+
 @dataclass
 class Program:
     inputs: dict
@@ -464,7 +524,7 @@ class Program:
             if not np.any(selected):
                 continue
             for name, expr in assignments.items():
-                result = np.asarray(expr(env), dtype=targets[name].dtype)
+                result = np.asarray(expr.read(env), dtype=targets[name].dtype)
                 np.copyto(values[name], result, where=selected)
             remaining &= ~selected
             if not np.any(remaining):
@@ -515,7 +575,7 @@ def program(source):
     targets = {**outputs, **states}
     while parser.peek() in ("rule", "else"):
         selected = parser.pop() == "else"
-        condition = (lambda _: True) if selected else parser.condition()
+        condition = Condition(lambda _: True, lambda _: 1) if selected else parser.condition()
         parser.expect("->")
         assignments = {}
         while True:
@@ -530,9 +590,9 @@ def program(source):
                 tokens = parser.tokens[start:parser.index]
                 if re.fullmatch(r"[+-]?[0-9]+", "".join(tokens)) and len(tokens) <= 2:
                     require(target.contains(expr.lo), f"integer literal outside range for {name}")
-                assignments[name] = assignment(expr, target)
+                assignments[name] = Assignment(assignment(expr, target), raw)
             else:
-                assignments[name] = number(parser.literal(target)).read
+                assignments[name] = Assignment(number(parser.literal(target)).read)
             if not parser.take(","):
                 break
         rules.append((condition, assignments))
@@ -1034,12 +1094,213 @@ def batches(dimensions, total):
                    for i, (name, typ) in enumerate(dimensions.items())}, len(chunk)
 
 
+def box_tokens(data):
+    # Retain a partial token across reads. Line breaks carry no tree structure.
+    partial = b""
+    with gzip.GzipFile(fileobj=io.BytesIO(data)) as stream:
+        while True:
+            chunk = stream.read(1 << 20)
+            tokens = (partial + chunk).split()
+            partial = tokens.pop() if chunk and not chunk[-1:].isspace() else b""
+            for token in tokens:
+                if not (token.isdigit() or token[:1] in (b"+", b"-") and token[1:].isdigit()):
+                    raise Invalid(f"invalid box tree integer {token[:32]!r}")
+                yield int(token)
+            if not chunk:
+                return
+
+
+def box_batches(data, domains):
+    tokens = box_tokens(data)
+    dtype = object if any(domain.dtype is object for domain in domains) else np.int64
+    pending = [(tuple(d.lo for d in domains), tuple(d.hi for d in domains))]
+    lows, highs = [], []
+    while pending:
+        lo, hi = pending.pop()
+        axis = next(tokens, None)
+        if axis == -1:
+            lows.append(lo)
+            highs.append(hi)
+            if len(lows) == BATCH:
+                yield np.asarray(lows, dtype=dtype), np.asarray(highs, dtype=dtype)
+                lows, highs = [], []
+            continue
+        if axis is None:
+            raise Invalid("box tree ended with a missing subtree")
+        if not 0 <= axis < len(domains):
+            raise Invalid(f"invalid box split dimension {axis}")
+        split = next(tokens, None)
+        if split is None:
+            raise Invalid("box split is missing its split value")
+        if not lo[axis] <= split < hi[axis]:
+            raise Invalid(f"invalid box split {axis} at {split} for [{lo[axis]}, {hi[axis]}]")
+        pending.append((lo[:axis] + (split + 1,) + lo[axis + 1:], hi))
+        pending.append((lo, hi[:axis] + (split,) + hi[axis + 1:]))
+    require(next(tokens, None) is None, "extra integers after the box tree")
+    if lows:
+        yield np.asarray(lows, dtype=dtype), np.asarray(highs, dtype=dtype)
+
+
+def box_layers(net):
+    # The loader's absolute-sum bounds cover interval and affine arithmetic.
+    # Every coefficient starts at zero or at one on a wide axis, whose
+    # declared magnitude is at least one, and coefficients have no bias.
+    dtype = object if any(w.dtype == object for w, _, _ in net.layers) else np.int64
+    layers = []
+    for weights, biases, relu in net.layers:
+        weights = weights.astype(dtype, copy=False)
+        layers.append((weights.T, np.maximum(weights, 0).T, np.minimum(weights, 0).T,
+                       biases.astype(dtype, copy=False), relu))
+    return dtype, layers
+
+
+def box_network(lows, highs, wide, inputs, dtype, layers):
+    count, dimensions = lows.shape
+    first, last, scalar_units = [], [], []
+    for i, (name, domain) in enumerate(inputs.items()):
+        if domain.kind == "enum":
+            require(not np.any(wide[:, i]), f"box does not fix enum {name}")
+            for value in range(len(domain.labels)):
+                encoded = lows[:, i] == value
+                first.append(encoded)
+                last.append(encoded)
+        else:
+            scalar_units.append((i, len(first)))
+            first.append(lows[:, i])
+            last.append(highs[:, i])
+    lo = np.asarray(first, dtype=dtype).reshape(-1, count).T
+    hi = np.asarray(last, dtype=dtype).reshape(-1, count).T
+    # Row zero is the value at the low corner. Other rows are coefficients,
+    # initialized to zero for coordinates fixed on this box.
+    affine = np.zeros((count, 1 + dimensions, lo.shape[1]), dtype=dtype)
+    affine[:, 0] = lo
+    for axis, unit in scalar_units:
+        affine[:, 1 + axis, unit] = wide[:, axis].astype(np.int64)
+    for index, (weights, pos, neg, bias, relu) in enumerate(layers):
+        low = lo @ pos + hi @ neg + bias
+        high = hi @ pos + lo @ neg + bias
+        if relu:
+            require(not np.any((low < 0) & (high > 0)),
+                    f"box crosses a ReLU in layer {index + 1}")
+            lo, hi = np.maximum(low, 0), np.maximum(high, 0)
+        affine = affine @ weights
+        affine[:, 0] += bias
+        if relu:
+            affine *= (low >= 0)[:, None, :]
+    return affine
+
+
+def box_arithmetic(raw, inputs):
+    """Compile the written expression, its linear coefficients and fixedness requirements."""
+    op, *args = raw
+    if op == "num":
+        return number(args[0]), {}, set()
+    if op == "var":
+        return variable(args[0], inputs[args[0]]), {args[0]: 1}, set()
+    if op == "*":
+        coef, names = product(raw, inputs)
+        if not names:
+            return number(coef), {}, set()
+        expr = integer_expression(0, {("product", tuple(names)): coef}, inputs)
+        return (expr, {names[0]: coef}, set()) if len(names) == 1 else (expr, {}, set(names))
+    left, coefficients, fixed = box_arithmetic(args[0], inputs)
+    if op == "/":
+        return arithmetic(operator.floordiv, left, number(args[1])), {}, fixed | coefficients.keys()
+    if op == "pos":
+        return left, coefficients, fixed
+    if op == "neg":
+        return arithmetic(operator.mul, number(-1), left), {n: -c for n, c in coefficients.items()}, fixed
+    right, other, fixed_right = box_arithmetic(args[1], inputs)
+    sign = 1 if op == "+" else -1
+    for name, coef in other.items():
+        coefficients[name] = coefficients.get(name, 0) + sign * coef
+    return arithmetic(operator.add if sign == 1 else operator.sub, left, right), coefficients, fixed | fixed_right
+
+
+def box_outputs(model, inputs, assignments):
+    for name, domain in itertools.chain(model.outputs.items(), model.states.items()):
+        assigned = assignments.get(name)
+        expr, coefficients, fixed = None, {}, ()
+        if assigned is not None:
+            read = assigned.read
+            if assigned.raw is not None:
+                expr, coefficients, fixed = box_arithmetic(assigned.raw, inputs)
+        elif name in model.states:
+            read = operator.itemgetter(name)
+            if domain.kind != "enum":
+                coefficients = {name: 1}
+        else:
+            read = number(model.defaults[name]).read
+        ordered = [coefficients.get(var, 0) for var in inputs]
+        dtype = np.int64 if all(fits(c, c) for c in ordered) else object
+        yield name, domain, read, expr, np.asarray(ordered, dtype=dtype), fixed
+
+
+def check_box_outputs(outputs, lows, highs, wide, affine, inputs):
+    count = len(lows)
+    low = {name: lows[:, i] for i, name in enumerate(inputs)}
+    env = {name: (low[name], highs[:, i]) for i, name in enumerate(inputs)}
+    unit = 0
+    for name, domain, read, expr, coefficients, fixed in outputs:
+        width = len(domain.labels) or 1
+        actual = affine[:, :, unit:unit + width]
+        unit += width
+        value = column(domain, read(low), count)
+        if domain.kind == "enum":
+            value = value[:, None] == np.arange(width)
+        else:
+            value = value[:, None]
+        require(not np.any(actual[:, 0] != value), f"box network differs at the low corner for {name}")
+
+        unsaturated = True
+        if expr is not None:
+            a, b = expr.interval(env)
+            # Convert comparisons too: NumPy can promote an out-of-range
+            # Python integer against an int64 array to floating point.
+            if not fits(min(expr.lo, domain.lo), max(expr.hi, domain.hi)):
+                a, b = np.asarray(a, dtype=object), np.asarray(b, dtype=object)
+            unsaturated = (b > domain.lo) & (a < domain.hi)
+            require(not np.any(unsaturated & ((a < domain.lo) | (b > domain.hi))),
+                    f"box assignment saturates on only part of the interval for {name}")
+            for var in fixed:
+                require(not np.any(unsaturated & (env[var][0] != env[var][1])),
+                        f"box assignment for {name} has an unfixed nonlinear variable {var}")
+        mask = wide & np.asarray(unsaturated)[..., None]
+        expected = np.where(mask, coefficients, 0)
+        require(not np.any(actual[:, 1:] != expected[:, :, None]),
+                f"box network differs in affine coefficients for {name}")
+
+
+def check_boxes(data, model, net):
+    inputs = {**model.inputs, **model.states}
+    dtype, layers = box_layers(net)
+    conditions = [condition for condition, _ in model.rules]
+    rule_outputs = [list(box_outputs(model, inputs, assignments)) for _, assignments in model.rules]
+    rule_outputs.append(list(box_outputs(model, inputs, {})))
+    for lows, highs in box_batches(data, tuple(inputs.values())):
+        wide = lows != highs
+        affine = box_network(lows, highs, wide, inputs, dtype, layers)
+        env = {name: (lows[:, i], highs[:, i]) for i, name in enumerate(inputs)}
+        choice = np.full(len(lows), len(conditions), dtype=np.intp)
+        for i, condition in enumerate(conditions):
+            remaining = choice == len(conditions)
+            if not np.any(remaining):
+                break
+            truth = condition.truth(env)
+            require(not np.any(remaining & (truth == 0)), f"box rule {i + 1} has an unknown condition")
+            choice[remaining & (truth == 1)] = i
+        for i, outputs in enumerate(rule_outputs):
+            selected = choice == i
+            if np.any(selected):
+                check_box_outputs(outputs, lows[selected], highs[selected], wide[selected], affine[selected], inputs)
+
+
 def check_module(claim, sys_model, files, limit):
     module = lookup(sys_model.modules, claim.get("module"), "module")
     name = claim["module"]
     require(module.model.rules, f"{name} is an open module without rules to compare")
     evidence = claim.get("evidence")
-    require(evidence in ("exhaustive", "solver"), "unknown module evidence")
+    require(evidence in ("exhaustive", "boxes", "solver"), "unknown module evidence")
     if "net" in claim:
         path = files.cert_path(claim["net"])
         if module.net_path is not None:
@@ -1053,6 +1314,9 @@ def check_module(claim, sys_model, files, limit):
     if evidence == "solver":
         raise Unchecked("solver evidence")
     model = module.model
+    if evidence == "boxes":
+        check_boxes(files.bytes(files.cert_path(claim.get("boxes"))), model, net)
+        return
     inputs = {**model.inputs, **model.states}
     outputs = {**model.outputs, **model.states}
     for env, count in batches(inputs, bounded_count(inputs.values(), limit)):
