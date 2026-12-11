@@ -626,7 +626,10 @@ def _next_step(s: System, a: Assert, opened: set, cands: list, limit: int, depth
     return None
 
 
-def prove_assert(s: System, a: Assert, limit: int = 300_000, max_examples: int = 1) -> AssertProof:
+ASSERT_LIMIT = 5_000_000  # cases per assert abstraction; vectorized (vexec), ~1 s per 4 M
+
+
+def prove_assert(s: System, a: Assert, limit: int = ASSERT_LIMIT, max_examples: int = 1) -> AssertProof:
     t0 = time.perf_counter()
     opened, total = set(), 0
     while True:

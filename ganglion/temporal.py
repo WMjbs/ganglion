@@ -48,6 +48,9 @@ from .ast import BoolT, EnumT, GangError, IntT, domain, fmt_value
 from .interp import eval_cond, initial_state, step as rules_step
 from .parser import parse, parse_file
 from . import system as S
+from .vexec import vec_net_step, vec_step
+
+TABLE_MAX = 4_000_000  # module cases (inputs x states) tabulated up front; past it, computed when needed
 
 _ID = r"[A-Za-z_][A-Za-z0-9_]*"
 _TEMPORAL = ("prev", "held", "once", "since")
@@ -252,7 +255,7 @@ class _Table:
         self.keys = [v for _, v in _vars(prog, ("inputs", "states"))]
         self.radix = [_radix(v.type) for v in self.keys]
         n = int(np.prod(self.radix, dtype=np.int64)) if self.radix else 1
-        if n > 4_000_000:
+        if n > TABLE_MAX:
             raise GangError(f"module {prog.name}: {n:,} cases are too many to tabulate")
         n_in = len(prog.inputs)
         outs = {v.name: np.zeros(n, dtype=np.int64) for v in prog.outputs}
@@ -280,6 +283,52 @@ class _Table:
             idx = idx + a * st
         return idx
 
+    def apply(self, cols: list) -> tuple:
+        """Value-index columns of (inputs, states) -> (outputs, next states) as value-index columns."""
+        i = self.index(cols)
+        return {k: a[i] for k, a in self.outs.items()}, {k: a[i] for k, a in self.nxt.items()}
+
+
+def _to_values(t, idx: np.ndarray) -> np.ndarray:
+    if isinstance(t, BoolT):
+        return idx.astype(bool)
+    if isinstance(t, IntT):
+        return t.lo + idx
+    return np.array(t.values)[idx]
+
+
+def _to_index(t, vals) -> np.ndarray:
+    vals = np.asarray(vals)
+    if isinstance(t, BoolT):
+        return vals.astype(np.int64)
+    if isinstance(t, IntT):
+        return vals.astype(np.int64) - t.lo
+    order = np.argsort(np.array(t.values))
+    srt = np.array(t.values)[order]
+    return order[np.searchsorted(srt, vals)].astype(np.int64)
+
+
+class _LazyTable:
+    """A module too big to tabulate: each needed case is computed when asked, batched (vexec), with the same
+    semantics as the table (rules by vec_step, open modules by their network)."""
+
+    def __init__(self, prog, vrun):
+        self.prog, self.vrun = prog, vrun
+
+    def apply(self, cols: list) -> tuple:
+        p = self.prog
+        n = len(cols[0]) if cols else 1
+        ins = {v.name: _to_values(v.type, c) for v, c in zip(p.inputs, cols)}
+        st = {v.name: _to_values(v.type, c) for v, c in zip(p.states, cols[len(p.inputs):])}
+        outs, nxt = self.vrun(ins, st, n)
+        return ({v.name: _to_index(v.type, np.broadcast_to(outs[v.name], (n,))) for v in p.outputs},
+                {v.name: _to_index(v.type, np.broadcast_to(nxt[v.name], (n,))) for v in p.states})
+
+
+def _table(prog, run, vrun):
+    n = int(np.prod([_radix(v.type) for _, v in _vars(prog, ("inputs", "states"))], dtype=np.int64))
+    return _Table(prog, run) if n <= TABLE_MAX else _LazyTable(prog, vrun)
+
 
 class Loop:
     """The closed loop: packed state = every controller and env state; free values per tick."""
@@ -292,9 +341,12 @@ class Loop:
             mod = s.modules[m]
             run = (lambda ins, st, mod=mod: S._net_step(mod.prog, mod.net, ins, st)) if mod.open else \
                   (lambda ins, st, prog=mod.prog: rules_step(prog, ins, st))
-            self.tables[m] = _Table(mod.prog, run)
+            vrun = (lambda ins, st, n, mod=mod: vec_net_step(mod.prog, mod.net, ins, st, n)) if mod.open else \
+                   (lambda ins, st, n, prog=mod.prog: vec_step(prog, ins, st, n))
+            self.tables[m] = _table(mod.prog, run, vrun)
         for e, prog in h.envs.items():
-            self.tables[e] = _Table(prog, lambda ins, st, prog=prog: rules_step(prog, ins, st))
+            self.tables[e] = _table(prog, lambda ins, st, prog=prog: rules_step(prog, ins, st),
+                                    lambda ins, st, n, prog=prog: vec_step(prog, ins, st, n))
         self.state_vars = []  # (module, Var)
         for m in list(s.order) + h.before + h.after:
             prog = s.modules[m].prog if m in s.modules else h.envs[m]
@@ -369,11 +421,11 @@ class Loop:
             for v in prog.states:
                 sig[f"{m}.{v.name}"] = cur[f"{m}.{v.name}"]
                 cols.append(cur[f"{m}.{v.name}"])
-            i = t.index(cols)
+            outs, ns = t.apply(cols)
             for v in prog.outputs:
-                sig[f"{m}.{v.name}"] = t.outs[v.name][i]
+                sig[f"{m}.{v.name}"] = outs[v.name]
             for v in prog.states:
-                nxt[f"{m}.{v.name}"] = t.nxt[v.name][i]
+                nxt[f"{m}.{v.name}"] = ns[v.name]
 
         for e in h.before:
             run(e, h.envs[e], lambda p, e=e: self.wired[f"{e}.{p}"])
@@ -642,6 +694,60 @@ class _Respond:
         pend = (cols[0].astype(bool) | cond(self.ids["trigger"])) & ~cond(self.ids["goal"])
         counted = pend & ~cond(self.ids["unless"]) if "unless" in self.ids else pend
         return [pend.astype(np.int64), counted.astype(np.int64)], None
+
+
+def falsify(loop: Loop, props: list, runs: int = 2000, ticks: int = 300, seed: int = 0) -> dict:
+    """Random runs, many at once (no state listing): a cheap search for counterexamples before a proof.
+    Real inputs change now and then, so each run has its own chance per tick that a free value is drawn anew
+    (50 %, 10 %, 2 %, 0.5 %, by run); otherwise it keeps its value.  Returns {prop name: trace} for each property some run breaks
+    (`respond`: a wait past `within`); the trace is that run from tick 0, one dict per tick.  Finding nothing
+    proves nothing."""
+    rng = np.random.default_rng(seed)
+    st = [np.full(runs, x, dtype=np.int64) for x in loop.init]
+    checks = []
+    for p in props:
+        if p.kind == "respond" and p.within is None:
+            continue
+        mon = Monitors(loop)
+        ids = {k: mon.cond(v) for k, v in p.conds.items()}
+        extra = _NoExtra(ids["ok"]) if p.kind == "always" else _Respond(ids)
+        checks.append([p, mon, extra, [np.full(runs, x, dtype=np.int64) for x in mon.init()],
+                       [np.full(runs, x, dtype=np.int64) for x in extra.init], np.zeros(runs, dtype=np.int64)])
+    found, history = {}, []
+    rate = np.array([0.5, 0.1, 0.02, 0.005])[np.arange(runs) % 4]
+    free = [rng.integers(0, r, runs) for r in loop.free_radix]
+    for t in range(ticks):
+        if not checks:
+            break
+        if t:
+            free = [np.where(rng.random(runs) < rate, rng.integers(0, r, runs), f)
+                    for f, r in zip(free, loop.free_radix)]
+        history.append(free)
+        sig, st = loop.step(st, free)
+        for c in list(checks):
+            p, mon, extra, mst, est, wait = c
+            cond, nm = mon.eval(sig, mst)
+            more, bad = extra.step(cond, est)
+            if p.kind == "respond":
+                wait = np.where(more[1].astype(bool), wait + 1, 0)
+                bad = wait > p.within
+            c[3], c[4], c[5] = nm, more, wait
+            if bad is not None and bad.any():
+                found[p.name] = _replay(loop, [[f[int(np.argmax(bad))] for f in h] for h in history])
+                checks.remove(c)
+    return found
+
+
+def _replay(loop: Loop, frees: list) -> list:
+    s = loop.h.sys
+    st = [np.array([x], dtype=np.int64) for x in loop.init]
+    shown = [k for k, _ in loop.free] + [v.name for v in s.inputs if v.name in loop.wired] + \
+            [o for o, _, _ in s.outputs] + [f"{m}.{v.name}" for m, v in loop.state_vars if m in loop.h.envs]
+    rows = []
+    for f in frees:
+        sig, st = loop.step(st, [np.array([x], dtype=np.int64) for x in f])
+        rows.append({k: domain(loop.types[k])[int(sig[k][0])] for k in shown})
+    return rows
 
 
 def prove_property(loop: Loop, explored, prop: Prop) -> TemporalProof:

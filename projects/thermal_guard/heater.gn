@@ -1,0 +1,16 @@
+// R6 출력: 고장이거나 끄기면 0.  목표보다 10도 넘게 낮으면 최대 출력(가열 감시 R3과 맞춘다).
+// 목표 근처는 비례 + 적분(bias): 목표 밑에 있는 동안 bias가 1씩 올라 정상 상태 오차를 없앤다.
+// (처음 설계는 비례만 써서 189도에 멈췄고, 정상인데 no_rise 알람이 울렸다: 반례로 찾음, README 참고)
+ganglion heater
+
+input  reading : int[0..300]
+input  target  : int[0..280]
+input  alarm   : bool
+state  bias    : int[0..20] = 0
+output duty    : int[0..10]
+
+rule alarm                   -> duty = 0, bias = 0
+rule target == 0             -> duty = 0, bias = 0
+rule reading - target >= 0   -> duty = 0, bias = bias - 1
+rule target - reading >= 11  -> duty = 10
+else                         -> duty = (target - reading) / 2 + 1 + bias, bias = bias + 1

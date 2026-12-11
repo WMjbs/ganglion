@@ -1,0 +1,25 @@
+// 닫힌 고리: 사용자, 서미스터, 열 모델 + 고장 주입
+check guard_system.gns
+
+env user
+env probe
+env plant
+
+wire user.target  -> target
+wire plant.temp   -> probe.temp
+wire plant.mode   -> probe.mode
+wire probe.reading -> reading
+wire duty         -> plant.duty
+// free every tick: user.pick, reset, plant.inject
+
+// T3 오경보 없음: 고장을 주입하지 않으면 알람은 울리지 않는다
+always t3_no_false_alarm: plant.mode != ok || !alarm
+
+// T4 잠금: 알람은 리셋 없이 꺼지지 않는다
+always t4_latched: !(prev(alarm) && !alarm) || reset
+
+// T1 히터 고장: 가열이 필요한데 오르지 않으면 히터를 끈다(알람).  사용자가 목표를 바꾼 틱은 시계를 다시 건다.
+respond t1_dead_heater: plant.mode == heater_dead ~> alarm || duty == 0 unless user.changed within 60
+
+// T2 서미스터 빠짐: 히터를 끈다
+respond t2_probe_off: plant.mode == probe_off ~> alarm || duty == 0 unless user.changed within 60

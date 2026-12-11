@@ -15,6 +15,7 @@ from .compiler import CompileError, compile_program
 from .interp import initial_state, step
 from .network import Network
 from .optimize import compile_best
+from .system import ASSERT_LIMIT
 from .parser import parse_file
 from .verify import DEFAULT_LIMIT, verify
 
@@ -520,6 +521,11 @@ def cmd_recheck(args) -> int:
 
 
 def cmd_loop(args) -> int:
+    if args.symbolic:
+        from . import symtemporal as Y
+        print("symbolic (IC3/PDR): the properties are proved of the rules; 'system prove' proves the networks "
+              "equal to them")
+        return 0 if Y.check(args.file, timeout_s=args.time_limit, bits=args.bits) else 1
     from . import temporal as T
     over = dict(item.split("=", 1) for item in args.net or [])
     return 0 if T.check(args.file, nets=over) else 1
@@ -622,7 +628,7 @@ def main(argv=None) -> int:
     s.add_argument("--time-limit", type=float, default=300.0)
     s.add_argument("--net", action="append", metavar="MODULE=FILE.json",
                    help="use these weights for a module (AI-written); repeatable")
-    s.add_argument("--assert-limit", type=int, default=300_000, help="max cases per assert abstraction")
+    s.add_argument("--assert-limit", type=int, default=ASSERT_LIMIT, help="max cases per assert abstraction")
     s.set_defaults(fn=cmd_system)
 
     s = sub.add_parser("build", help="weights -> proof -> C (and weight tables) + a certificate, in one step")
@@ -638,7 +644,7 @@ def main(argv=None) -> int:
     s.add_argument("-o", "--output", metavar="DIR", help="output directory (default build/NAME)")
     s.add_argument("--limit", type=int, default=DEFAULT_LIMIT, help="max cases for exhaustive proofs")
     s.add_argument("--time-limit", type=float, default=300.0, help="seconds per symbolic proof")
-    s.add_argument("--assert-limit", type=int, default=300_000, help="max cases per assert abstraction")
+    s.add_argument("--assert-limit", type=int, default=ASSERT_LIMIT, help="max cases per assert abstraction")
     s.set_defaults(fn=cmd_build)
 
     s = sub.add_parser("recheck", help="re-check a build certificate: hashes, proofs, regenerated outputs")
@@ -649,6 +655,11 @@ def main(argv=None) -> int:
                                      "loop with a world model; always / respond, worst-case waits")
     s.add_argument("file")
     s.add_argument("--net", action="append", metavar="MODULE=FILE.json", help="weights for a module; repeatable")
+    s.add_argument("--symbolic", action="store_true",
+                   help="prove for all time without listing states (IC3/PDR): for big state spaces; "
+                        "respond needs 'within'")
+    s.add_argument("--time-limit", type=float, default=300.0, help="seconds per property with --symbolic")
+    s.add_argument("--bits", action="store_true", help="with --symbolic: bit-vector encoding (often faster)")
     s.set_defaults(fn=cmd_loop)
 
     s = sub.add_parser("view", help="an interactive HTML page: the proved networks running, wiring, asserts")

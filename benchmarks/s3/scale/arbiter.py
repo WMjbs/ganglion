@@ -15,6 +15,11 @@ G = os.path.join(HERE, "..", "..", "..")
 sys.path.insert(0, G)
 
 
+def _write(path: str, text: str) -> None:
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(text)
+
+
 def gen(k: int) -> str:
     d = os.path.join(HERE, f"arbiter_{k}")
     os.makedirs(d, exist_ok=True)
@@ -32,18 +37,18 @@ def gen(k: int) -> str:
             acts = [f"grant = g{c}", f"pend{c} = 0", f"turn = {(c + 1) % k}"] + keep(c)
             L.append(f"rule {' && '.join(conds)} -> {', '.join(acts)}")
     L.append(f"else -> {', '.join(keep(None))}")
-    open(os.path.join(d, "arbiter.gn"), "w").write("\n".join(L) + "\n")
+    _write(os.path.join(d, "arbiter.gn"), "\n".join(L) + "\n")
 
     S = ["system arbiter_sys", "use arbiter"]
     S += [f"input req{i} : int[0..1]" for i in range(k)]
     S += [f"wire req{i} -> arbiter.req{i}" for i in range(k)]
     S += ["output grant = arbiter.grant"]
-    open(os.path.join(d, "arbiter.gns"), "w").write("\n".join(S) + "\n")
+    _write(os.path.join(d, "arbiter.gns"), "\n".join(S) + "\n")
 
     V = ["check arbiter.gns"]
     for c in (0, k - 1):
         V.append(f"respond serve{c}: req{c} == 1 ~> grant == g{c} within {k}")
-    open(os.path.join(d, "arbiter.gnv"), "w").write("\n".join(V) + "\n")
+    _write(os.path.join(d, "arbiter.gnv"), "\n".join(V) + "\n")
 
     C = [f"/* arbiter_{k}: the same rules as arbiter_{k}/arbiter.gn, N ticks from the initial state. */",
          "#include <stdbool.h>", "int nondet_int(void);", "#ifndef N", "#define N 20", "#endif",
@@ -64,7 +69,7 @@ def gen(k: int) -> str:
          "        __CPROVER_assert(waitk <= K, \"serveK\");",
          "    }",
          "    return 0;", "}"]
-    open(os.path.join(HERE, f"arbiter_{k}.c"), "w").write("\n".join(C) + "\n")
+    _write(os.path.join(HERE, f"arbiter_{k}.c"), "\n".join(C) + "\n")
     return d
 
 

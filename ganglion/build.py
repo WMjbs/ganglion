@@ -98,6 +98,11 @@ def prove_rules(prog, net, limit: int, time_limit: float) -> dict:
             "seconds": round(time.perf_counter() - t0, 2)}
 
 
+def _assert_limit() -> int:
+    from .system import ASSERT_LIMIT
+    return ASSERT_LIMIT
+
+
 def _system_proofs(s, nets, limit, time_limit, assert_limit, log) -> tuple:
     from . import system as S
     from .symbolic import _space
@@ -212,7 +217,7 @@ def _cert(kind, src, out_dir, modules, asserts, outputs, args) -> str:
     cert = {"format": CERT_FORMAT, "ganglion": _version(), "created": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
             "kind": kind, "source": {"path": _rel(src, out_dir), "sha256": file_digest(src)},
             "options": {"table": bool(args.table), "limit": args.limit, "time_limit": args.time_limit,
-                        "assert_limit": getattr(args, "assert_limit", 300_000)},
+                        "assert_limit": getattr(args, "assert_limit", _assert_limit())},
             "modules": modules, "asserts": asserts, "outputs": outputs}
     return json.dumps(cert, ensure_ascii=False, indent=1) + "\n"
 

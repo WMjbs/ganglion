@@ -1,0 +1,13 @@
+// 핫엔드 열 모델: 온도 += 출력 - (온도 - 20) / 25.  출력 10에서 평형은 약 270도.
+// 아무 틱에나 고장이 생길 수 있다(inject).  고장은 되돌아가지 않는다.
+ganglion plant
+
+input  duty   : int[0..10]
+input  inject : {none, heater_dead, probe_off}
+state  temp   : int[20..300] = 20
+state  mode   : {ok, heater_dead, probe_off} = ok
+
+rule mode == ok && inject == heater_dead -> mode = heater_dead, temp = temp - (temp - 20) / 25
+rule mode == ok && inject == probe_off   -> mode = probe_off,   temp = temp + duty - (temp - 20) / 25
+rule mode == heater_dead                 -> temp = temp - (temp - 20) / 25
+else                                     -> temp = temp + duty - (temp - 20) / 25

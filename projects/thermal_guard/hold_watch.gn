@@ -1,0 +1,16 @@
+// R4 유지 감시: 목표에 도달한 뒤 target-15 밑이 30틱 연속이면 폭주
+ganglion hold_watch
+
+input  reading     : int[0..300]
+input  target      : int[0..280]
+state  last_target : int[0..280] = 0
+state  reached     : bool = false
+state  low         : int[0..29] = 0
+output runaway     : bool
+
+rule target != last_target                       -> last_target = target, reached = false, low = 0
+rule target == 0                                 -> reached = false, low = 0
+rule reading - target >= -3                      -> reached = true, low = 0
+rule reached && target - reading >= 16 && low >= 29 -> runaway = true
+rule reached && target - reading >= 16           -> low = low + 1
+else                                             -> low = 0

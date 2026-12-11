@@ -699,7 +699,7 @@ def build_view(path: str, world: str = None, nets: dict = None, prove: bool = Tr
         proofs, asserts = {}, {}
         if prove:
             from .build import _system_proofs
-            mods, alist = _system_proofs(s, mod_nets, 1_000_000, 300.0, 300_000, log)
+            mods, alist = _system_proofs(s, mod_nets, 1_000_000, 300.0, S.ASSERT_LIMIT, log)
             proofs = mods
             asserts = {a["name"]: {"ok": a["ok"], "scope": a["scope"]} for a in alist}
         data = system_data(s, mod_nets, proofs, asserts)
