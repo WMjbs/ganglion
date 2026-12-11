@@ -47,6 +47,30 @@ def cmd_compile(args) -> int:
     return 0
 
 
+def cmd_ruletab(args) -> int:
+    """The module as a rule table (.gnr) for the fixed interpreter (runtime/gn_rules.c), written only after Z3
+    has proved that the table, run as the C interpreter runs it, equals the rules on every input and state."""
+    from . import ruletable as R
+    from .table import interface_hash
+    from .codec import input_labels, output_labels
+    prog = parse_file(args.file)
+    rp = R.compile_rules(prog)
+    res = R.prove(prog, rp, args.timeout)
+    print(f"{prog.name}: {len(rp.code)} ops, {len(rp.consts)} constants, {rp.n_regs} registers, "
+          f"{rp.size_bytes()} bytes of program; proof: {res['status']} ({res['seconds']:.1f}s)")
+    if res["status"] != "proved":
+        if res.get("case"):
+            print(f"  case: {res['case']}")
+        print("not written: a rule table is written only when it is proved equal to the rules")
+        return 1
+    data = R.to_rtable(rp, prog)
+    with open(args.output, "wb") as f:
+        f.write(data)
+    print(f"wrote {args.output} ({len(data)} bytes, interface hash "
+          f"{interface_hash(input_labels(prog), output_labels(prog)):08x})")
+    return 0
+
+
 def _use_symbolic(args, prog) -> bool:
     if args.symbolic:
         return True
@@ -576,6 +600,12 @@ def main(argv=None) -> int:
                    help="also run the global cube selection (CP-SAT on input cells) for this long")
     s.add_argument("--plain", action="store_true", help="use the plain compiler (no optimizing rules)")
     s.set_defaults(fn=cmd_compile)
+
+    s = sub.add_parser("ruletab", help="the rules as a rule table (.gnr) for the fixed interpreter, proved first")
+    s.add_argument("file")
+    s.add_argument("-o", "--output", required=True)
+    s.add_argument("--timeout", type=float, default=300.0, help="Z3 time limit in seconds")
+    s.set_defaults(fn=cmd_ruletab)
 
     s = sub.add_parser("verify", help="check the network against the rules on every case")
     s.add_argument("file")

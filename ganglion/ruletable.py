@@ -319,7 +319,11 @@ def prove(prog: Program, p: RuleProgram, timeout_s: float = 300) -> dict:
     want = [u for v in prog.outputs for u in units(v, outs[v.name])] + \
         [u for v in prog.states for u in units(v, nxt[v.name])]
     K = p.consts
-    r = xs + [z3.IntVal(0)] * (p.n_regs - len(xs))
+    # scratch registers start with whatever the caller's buffer holds: any int32 (the interpreter does not clear
+    # them), so a program that reads a register before writing it is not proved
+    junk = [z3.Int(f"scratch{i}") for i in range(len(xs), p.n_regs)]
+    dom += [z3.And(j >= -(1 << 31), j <= (1 << 31) - 1) for j in junk]
+    r = xs + junk
     ok = []
     for op, d, a, b in p.code:
         n = OPS[op]
@@ -373,3 +377,78 @@ def prove(prog: Program, p: RuleProgram, timeout_s: float = 300) -> dict:
     else:
         out["status"] = "unknown"
     return out
+
+
+# ------------------------------------------------------------------ rule tables (.gnr): the program as loadable data
+
+RMAGIC = b"GNR1"
+RVERSION = 1
+
+
+def to_rtable(p: RuleProgram, prog: Program) -> bytes:
+    """The rule table bytes (layout in runtime/gn_rules.h).  The interface hash is the module's, as for a weight
+    table, so a table only loads into its own module's slot."""
+    import struct
+    import zlib
+
+    from .table import interface_hash
+    if len(p.code) > 65535 or len(p.consts) > 65535 or p.n_regs > 65535:
+        raise RuleTableError("program too large for a rule table")
+    body = b"".join(struct.pack("<4h", *c) for c in p.code)
+    body += b"".join(struct.pack("<i", k) for k in p.consts)
+    outs = struct.pack(f"<{len(p.out)}h", *p.out)
+    body += outs + bytes(-len(outs) % 4)
+    total = 24 + len(body) + 4
+    head = RMAGIC + struct.pack("<BBHHHHHII", RVERSION, 0, p.n_in, len(p.out), p.n_regs, len(p.code),
+                                len(p.consts), total, interface_hash(input_labels(prog), output_labels(prog)))
+    data = head + body
+    return data + struct.pack("<I", zlib.crc32(data) & 0xFFFFFFFF)
+
+
+def from_rtable(data: bytes, prog: Program) -> RuleProgram:
+    """Read a rule table back for module `prog`, with the checks gn_rules_open makes (ValueError if refused)."""
+    import struct
+    import zlib
+
+    from .table import interface_hash
+    if len(data) < 28 or data[:4] != RMAGIC:
+        raise ValueError("not a Ganglion rule table")
+    version, zero, n_in, n_out, n_regs, n_code, n_k, total, iface = struct.unpack("<BBHHHHHII", data[4:24])
+    if version != RVERSION or zero != 0 or total != len(data):
+        raise ValueError("bad rule table header")
+    if (zlib.crc32(data[:-4]) & 0xFFFFFFFF) != struct.unpack("<I", data[-4:])[0]:
+        raise ValueError("CRC mismatch")
+    if iface != interface_hash(input_labels(prog), output_labels(prog)):
+        raise ValueError("rule table is for another module (interface mismatch)")
+    off_k = 24 + 8 * n_code
+    off_out = off_k + 4 * n_k
+    if off_out + ((2 * n_out + 3) & ~3) + 4 != len(data) or n_regs < n_in:
+        raise ValueError("bad rule table length")
+    code = [struct.unpack("<4h", data[24 + 8 * i:32 + 8 * i]) for i in range(n_code)]
+    consts = list(struct.unpack(f"<{n_k}i", data[off_k:off_out]))
+    out = list(struct.unpack(f"<{n_out}h", data[off_out:off_out + 2 * n_out]))
+    p = RuleProgram(n_in=n_in, n_regs=n_regs, code=[tuple(c) for c in code], consts=consts, out=out)
+    if not well_formed(p):
+        raise ValueError("rule table program has an index out of range")
+    return p
+
+
+def well_formed(p: RuleProgram) -> bool:
+    """gn_rules_check in Python: every index in range, registers written above the inputs, shifts 0..31."""
+    for op, d, a, b in p.code:
+        if not (0 <= op < len(OPS)) or not (p.n_in <= d < p.n_regs):
+            return False
+        n = OPS[op]
+        if not (0 <= a < (len(p.consts) if n == "CONST" else p.n_regs)):
+            return False
+        if n in ("CONST", "NOT", "MOV"):
+            continue
+        nb = {"DIVF": 4, "CLAMP": 2, "MULK": 1}.get(n)
+        if nb:
+            if not (0 <= b and b + nb <= len(p.consts)):
+                return False
+            if n == "DIVF" and not (0 <= p.consts[b + 2] <= 31):
+                return False
+        elif not (0 <= b < p.n_regs):
+            return False
+    return all(0 <= r < p.n_regs for r in p.out)
