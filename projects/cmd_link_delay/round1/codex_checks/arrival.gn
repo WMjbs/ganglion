@@ -1,0 +1,16 @@
+ganglion arrival
+
+input first : int[0..9]
+input second : int[0..9]
+input third : int[0..9]
+input choice : int[0..3]
+
+output packet : int[0..9]
+output age : int[0..3]
+output used_first : bool
+output used_second : bool
+
+// Choose at most one arrival. Undelivered frames expire after age 3.
+rule choice == 1 && first > 0 -> packet = first, age = 1, used_first = true
+rule choice == 2 && second > 0 -> packet = second, age = 2, used_second = true
+rule choice == 3 && third > 0 -> packet = third, age = 3

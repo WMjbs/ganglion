@@ -1,0 +1,11 @@
+ganglion app
+
+input pending : int[0..4]
+input offer : int[0..4]
+output request : int[0..4]
+output req : bool
+output cmd : int[0..3]
+
+// Zero means no request. An unaccepted request overrides the next offer.
+rule pending > 0 -> request = pending, req = true, cmd = pending - 1
+rule offer > 0 -> request = offer, req = true, cmd = offer - 1

@@ -1,0 +1,22 @@
+ganglion observed
+
+input take : bool
+input rx_kind : {none, data, ping}
+input from_previous : bool
+input level : int[0..3]
+
+state since_take : int[0..2] = 2
+state latest_received : bool
+state previous_received : bool
+state previous_level : int[0..3]
+
+// States and frame ownership are relative to the start of the current tick.
+rule take && (latest_received || (rx_kind == data && !from_previous)) ->
+    since_take = 0, latest_received = false, previous_received = true, previous_level = level
+rule take ->
+    since_take = 0, latest_received = false, previous_received = false, previous_level = level
+rule rx_kind == data && from_previous ->
+    previous_received = true, since_take = since_take + 1, previous_level = level
+rule rx_kind == data ->
+    latest_received = true, since_take = since_take + 1, previous_level = level
+else -> since_take = since_take + 1, previous_level = level

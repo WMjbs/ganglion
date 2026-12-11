@@ -1,0 +1,15 @@
+ganglion device_level
+
+input rx_kind : {none, data, ping}
+input rx_cmd  : int[0..3]
+input applied : bool
+
+state silent_ticks : int[0..10] = 0
+state held_level   : int[0..3] = 0
+
+output level : int[0..3]
+
+rule rx_kind == data && applied -> silent_ticks = 0, held_level = rx_cmd, level = rx_cmd
+rule rx_kind != none            -> silent_ticks = 0, level = held_level
+rule silent_ticks >= 9          -> silent_ticks = 10, held_level = 0, level = 0
+else                            -> silent_ticks = silent_ticks + 1, level = held_level

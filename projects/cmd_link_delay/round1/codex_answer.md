@@ -1,0 +1,5 @@
+Implemented [link.gns](D:/develop/other/hobby/ganglion/build/cld_ws/link.gns) with five modules. `host_command` alternates sequence bits and sends up to four attempts, three ticks apart. `keepalive` fills idle gaps with pings, and `host_status` latches link errors. `device_command` ACKs every data frame and uses the bounded retry window to detect duplicates, even after sequence-bit reuse. `device_level` forces level zero on the tenth consecutive tick without a frame.
+
+`python -m ganglion system prove link.gns` proved all five networks equivalent to their rules and all nine assertions covering request acceptance, completion signals, error reporting, ACKs, and applied levels.
+
+The lossy-link proof checked exactly-once, in-order application of delivered commands, confirmed that `sent_ok` implies application, and verified the watchdog and 12-tick completion bound. A command whose four attempts are all lost ends in `gave_up`.

@@ -1,0 +1,12 @@
+// 점수판(검사 전용): 호스트가 받아들인 마지막 명령과, 그 명령이 장치에 적용됐는지.
+ganglion score
+
+input  take    : bool
+input  cmd     : int[0..3]
+input  applied : bool
+state  cur  : int[0..3] = 0
+state  done : bool = false
+state  any  : bool = false
+
+rule take    -> cur = cmd, done = false, any = true
+rule applied -> done = true

@@ -1,0 +1,8 @@
+ganglion app_request
+
+input pending : bool
+input offer   : bool
+
+output req : bool
+
+rule pending || offer -> req = true

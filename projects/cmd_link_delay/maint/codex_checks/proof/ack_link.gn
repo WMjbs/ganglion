@@ -1,0 +1,13 @@
+ganglion ack_link
+
+input ack_out     : bool
+input ack_out_seq : bool
+input deliver     : bool
+
+state arrived : bool
+state seq     : bool
+
+// An ACK is lost or arrives the tick after it is sent.
+rule deliver && ack_out && ack_out_seq -> arrived = true, seq = true
+rule deliver && ack_out               -> arrived = true, seq = false
+else                                  -> arrived = false, seq = false

@@ -1,0 +1,10 @@
+ganglion host_status
+
+input sent_ok : bool
+input gave_up : bool
+state error_latched : bool = false
+output link_err : bool
+
+rule sent_ok -> error_latched = false
+rule gave_up -> error_latched = true, link_err = true
+rule error_latched -> link_err = true

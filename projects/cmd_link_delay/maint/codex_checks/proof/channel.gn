@@ -1,0 +1,17 @@
+ganglion channel
+
+input one   : int[0..25]
+input two   : int[0..25]
+input three : int[0..25]
+input age   : int[0..3]
+
+output delivered : int[0..25]
+output next_two  : int[0..25]
+output next_three : int[0..25]
+
+// Choose at most one arrival, of age 1, 2 or 3; age 0 delivers nothing.
+// A selected packet is consumed. Every unconsumed packet expires at age 3.
+rule age == 1 -> delivered = one, next_three = two
+rule age == 2 -> delivered = two, next_two = one
+rule age == 3 -> delivered = three, next_two = one, next_three = two
+else          -> next_two = one, next_three = two

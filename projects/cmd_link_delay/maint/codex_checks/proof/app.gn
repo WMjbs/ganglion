@@ -1,0 +1,14 @@
+ganglion app
+
+input req  : bool
+input take : bool
+
+state pending : bool
+state command : int[0..3] = 1
+
+// Arbitrary request timing. A waiting request holds its value until taken.
+// Cycle through all four payloads. Payloads do not feed the protocol's
+// timing or acceptance decisions; those depend on kind and sequence only.
+rule take && command == 3 -> pending = false, command = 0
+rule take                 -> pending = false, command = command + 1
+rule req                  -> pending = true

@@ -1,0 +1,17 @@
+ganglion host_keepalive
+
+input send_data : bool
+input data_seq  : bool
+input data_cmd  : int[0..3]
+
+state silent_ticks : int[0..2] = 0
+
+output tx_kind : {none, data, ping}
+output tx_seq  : bool
+output tx_cmd  : int[0..3]
+
+// Data has priority. A ping uses the default sequence and command fields.
+rule send_data && data_seq -> tx_kind = data, tx_seq = true, tx_cmd = data_cmd, silent_ticks = 0
+rule send_data             -> tx_kind = data, tx_seq = false, tx_cmd = data_cmd, silent_ticks = 0
+rule silent_ticks == 2     -> tx_kind = ping, silent_ticks = 0
+else                       -> silent_ticks = silent_ticks + 1

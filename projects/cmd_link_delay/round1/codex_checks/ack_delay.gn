@@ -1,0 +1,11 @@
+ganglion ack_delay
+
+input present : bool
+input seq : bool
+input keep : bool
+state received : bool
+state received_seq : bool
+
+rule present && keep && seq -> received = true, received_seq = true
+rule present && keep -> received = true, received_seq = false
+else -> received = false, received_seq = false

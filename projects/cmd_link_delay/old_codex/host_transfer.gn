@@ -1,0 +1,41 @@
+ganglion host_transfer
+
+input req        : bool
+input cmd        : int[0..3]
+input ack_in     : bool
+input ack_in_seq : bool
+
+state attempts   : int[0..4] = 0
+state wait_ticks : int[0..2] = 0
+state seq        : bool = true
+state saved_cmd  : int[0..3] = 0
+
+output take      : bool
+output send_data : bool
+output data_seq  : bool
+output data_cmd  : int[0..3]
+output sent_ok   : bool
+output gave_up   : bool
+
+// The last assigned sequence bit survives both ways of finishing a command.
+rule attempts == 0 && req && seq ->
+    take = true, send_data = true, data_seq = false, data_cmd = cmd,
+    attempts = 1, wait_ticks = 2, seq = false, saved_cmd = cmd
+rule attempts == 0 && req ->
+    take = true, send_data = true, data_seq = true, data_cmd = cmd,
+    attempts = 1, wait_ticks = 2, seq = true, saved_cmd = cmd
+
+// ACKs are checked before the timer, including on a retry or give-up deadline.
+rule attempts > 0 && ack_in && ((seq && ack_in_seq) || (!seq && !ack_in_seq)) ->
+    sent_ok = true, attempts = 0, wait_ticks = 0, saved_cmd = 0
+rule attempts > 0 && wait_ticks > 0 ->
+    wait_ticks = wait_ticks - 1
+// After two intervening ticks, retransmit or give up on the third tick.
+rule attempts == 4 ->
+    gave_up = true, attempts = 0, saved_cmd = 0
+rule attempts > 0 && seq ->
+    send_data = true, data_seq = true, data_cmd = saved_cmd,
+    attempts = attempts + 1, wait_ticks = 2
+rule attempts > 0 ->
+    send_data = true, data_seq = false, data_cmd = saved_cmd,
+    attempts = attempts + 1, wait_ticks = 2

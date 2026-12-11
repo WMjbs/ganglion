@@ -1,0 +1,8 @@
+// 링크의 끊김: 아무 틱에나 끊기고 아무 틱에나 다시 이어진다.  끊긴 틱에 보낸 것은 모두 사라진다.
+ganglion line
+
+input  cut  : bool
+state  down : bool = false
+
+rule cut -> down = true
+else     -> down = false

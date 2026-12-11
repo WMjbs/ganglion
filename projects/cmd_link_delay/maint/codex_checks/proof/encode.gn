@@ -1,0 +1,13 @@
+ganglion encode
+
+input kind   : {none, data, ping}
+input seq    : bool
+input cmd    : int[0..3]
+input offset : int[0..16]
+
+output packet : int[0..25]
+
+// 0 is empty, 1 is ping. Data carries the command, sequence bit and proof tag.
+rule kind == ping        -> packet = 1
+rule kind == data && seq -> packet = 6 + cmd + offset
+rule kind == data        -> packet = 2 + cmd + offset

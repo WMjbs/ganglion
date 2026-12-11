@@ -1,0 +1,63 @@
+// 호스트 -> 장치 프레임 (gen_link_f.py가 쓴다).  보낸 프레임은 1~3틱 뒤에 도착하거나 사라진다.
+// 늦는 프레임은 "느린 칸" 하나에 머문다: 보낸 틱에 slow면 칸에 들어가고(칸이 비었을 때), 다음 틱에 slow면 또는
+// 그다음 틱에는 반드시 풀려 도착한다(지연 2 또는 3).  풀리는 틱에 새로 보낸 프레임은 칸에 들어간다(늦어질 뿐 잃지 않는다).
+// 그래서 늦은 프레임보다 뒤에 보낸 프레임이 먼저 도착할 수 있다.  복제는 없다.
+// 손실: 링크가 살아 있으면 연속해서 잃거나 늦추는 프레임은 2개까지(늦는 프레임도 감시 시계에는 손실과 같다).
+// 칸이 풀리는 틱에 밀려 들어간 프레임은 세지 않는다.  끊긴 틱에는 칸의 프레임도 사라진다.
+ganglion link_f
+
+input  kind : {none, data, ping}
+input  seq  : bool
+input  val  : int[0..3]
+input  down : bool
+input  drop : bool
+input  slow : bool
+state  f_kind : {none, data, ping} = none
+state  f_seq  : bool = false
+state  f_val  : int[0..3] = 0
+state  loss   : int[0..2] = 0
+state  s_kind : {none, data, ping} = none
+state  s_seq  : bool = false
+state  s_val  : int[0..3] = 0
+state  s_age  : bool = false
+
+rule down -> f_kind = none, f_seq = false, f_val = 0, s_kind = none, s_seq = false, s_val = 0, s_age = false, loss = 0
+// 칸이 풀린다: 칸의 프레임이 도착하고, 새 프레임은 칸에 들어간다
+rule s_kind == data && s_seq && (slow || s_age) && kind == none -> f_kind = data, f_seq = true, f_val = s_val, s_kind = none, s_seq = false, s_val = 0, s_age = false, loss = 0
+rule s_kind == data && s_seq && (slow || s_age) && kind == data && seq -> f_kind = data, f_seq = true, f_val = s_val, s_kind = data, s_seq = true, s_val = val, s_age = false, loss = 0
+rule s_kind == data && s_seq && (slow || s_age) && kind == data && !seq -> f_kind = data, f_seq = true, f_val = s_val, s_kind = data, s_seq = false, s_val = val, s_age = false, loss = 0
+rule s_kind == data && s_seq && (slow || s_age) && kind == ping && seq -> f_kind = data, f_seq = true, f_val = s_val, s_kind = ping, s_seq = true, s_val = val, s_age = false, loss = 0
+rule s_kind == data && s_seq && (slow || s_age) && kind == ping && !seq -> f_kind = data, f_seq = true, f_val = s_val, s_kind = ping, s_seq = false, s_val = val, s_age = false, loss = 0
+rule s_kind == data && !s_seq && (slow || s_age) && kind == none -> f_kind = data, f_seq = false, f_val = s_val, s_kind = none, s_seq = false, s_val = 0, s_age = false, loss = 0
+rule s_kind == data && !s_seq && (slow || s_age) && kind == data && seq -> f_kind = data, f_seq = false, f_val = s_val, s_kind = data, s_seq = true, s_val = val, s_age = false, loss = 0
+rule s_kind == data && !s_seq && (slow || s_age) && kind == data && !seq -> f_kind = data, f_seq = false, f_val = s_val, s_kind = data, s_seq = false, s_val = val, s_age = false, loss = 0
+rule s_kind == data && !s_seq && (slow || s_age) && kind == ping && seq -> f_kind = data, f_seq = false, f_val = s_val, s_kind = ping, s_seq = true, s_val = val, s_age = false, loss = 0
+rule s_kind == data && !s_seq && (slow || s_age) && kind == ping && !seq -> f_kind = data, f_seq = false, f_val = s_val, s_kind = ping, s_seq = false, s_val = val, s_age = false, loss = 0
+rule s_kind == ping && s_seq && (slow || s_age) && kind == none -> f_kind = ping, f_seq = true, f_val = s_val, s_kind = none, s_seq = false, s_val = 0, s_age = false, loss = 0
+rule s_kind == ping && s_seq && (slow || s_age) && kind == data && seq -> f_kind = ping, f_seq = true, f_val = s_val, s_kind = data, s_seq = true, s_val = val, s_age = false, loss = 0
+rule s_kind == ping && s_seq && (slow || s_age) && kind == data && !seq -> f_kind = ping, f_seq = true, f_val = s_val, s_kind = data, s_seq = false, s_val = val, s_age = false, loss = 0
+rule s_kind == ping && s_seq && (slow || s_age) && kind == ping && seq -> f_kind = ping, f_seq = true, f_val = s_val, s_kind = ping, s_seq = true, s_val = val, s_age = false, loss = 0
+rule s_kind == ping && s_seq && (slow || s_age) && kind == ping && !seq -> f_kind = ping, f_seq = true, f_val = s_val, s_kind = ping, s_seq = false, s_val = val, s_age = false, loss = 0
+rule s_kind == ping && !s_seq && (slow || s_age) && kind == none -> f_kind = ping, f_seq = false, f_val = s_val, s_kind = none, s_seq = false, s_val = 0, s_age = false, loss = 0
+rule s_kind == ping && !s_seq && (slow || s_age) && kind == data && seq -> f_kind = ping, f_seq = false, f_val = s_val, s_kind = data, s_seq = true, s_val = val, s_age = false, loss = 0
+rule s_kind == ping && !s_seq && (slow || s_age) && kind == data && !seq -> f_kind = ping, f_seq = false, f_val = s_val, s_kind = data, s_seq = false, s_val = val, s_age = false, loss = 0
+rule s_kind == ping && !s_seq && (slow || s_age) && kind == ping && seq -> f_kind = ping, f_seq = false, f_val = s_val, s_kind = ping, s_seq = true, s_val = val, s_age = false, loss = 0
+rule s_kind == ping && !s_seq && (slow || s_age) && kind == ping && !seq -> f_kind = ping, f_seq = false, f_val = s_val, s_kind = ping, s_seq = false, s_val = val, s_age = false, loss = 0
+// 칸이 차 있고 풀리지 않는다: 새 프레임은 바로 간다
+rule s_kind != none && kind == none -> f_kind = none, f_seq = false, f_val = 0, s_age = true
+rule s_kind != none && drop && loss < 2 -> f_kind = none, f_seq = false, f_val = 0, s_age = true, loss = loss + 1
+rule s_kind != none && kind == data && seq -> f_kind = data, f_seq = true, f_val = val, s_age = true, loss = 0
+rule s_kind != none && kind == data && !seq -> f_kind = data, f_seq = false, f_val = val, s_age = true, loss = 0
+rule s_kind != none && kind == ping && seq -> f_kind = ping, f_seq = true, f_val = val, s_age = true, loss = 0
+rule s_kind != none && kind == ping && !seq -> f_kind = ping, f_seq = false, f_val = val, s_age = true, loss = 0
+// 칸이 비어 있다
+rule kind == none -> f_kind = none, f_seq = false, f_val = 0
+rule drop && loss < 2 -> f_kind = none, f_seq = false, f_val = 0, loss = loss + 1
+rule slow && loss < 2 && kind == data && seq -> f_kind = none, f_seq = false, f_val = 0, s_kind = data, s_seq = true, s_val = val, s_age = false, loss = loss + 1
+rule slow && loss < 2 && kind == data && !seq -> f_kind = none, f_seq = false, f_val = 0, s_kind = data, s_seq = false, s_val = val, s_age = false, loss = loss + 1
+rule slow && loss < 2 && kind == ping && seq -> f_kind = none, f_seq = false, f_val = 0, s_kind = ping, s_seq = true, s_val = val, s_age = false, loss = loss + 1
+rule slow && loss < 2 && kind == ping && !seq -> f_kind = none, f_seq = false, f_val = 0, s_kind = ping, s_seq = false, s_val = val, s_age = false, loss = loss + 1
+rule kind == data && seq -> f_kind = data, f_seq = true, f_val = val, loss = 0
+rule kind == data && !seq -> f_kind = data, f_seq = false, f_val = val, loss = 0
+rule kind == ping && seq -> f_kind = ping, f_seq = true, f_val = val, loss = 0
+else -> f_kind = ping, f_seq = false, f_val = val, loss = 0

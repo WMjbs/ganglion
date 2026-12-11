@@ -1,0 +1,27 @@
+// 돌연변이 w10: 시간 창을 11에서 10으로 (한 틱 모자람)
+ganglion device_command
+
+input rx_kind : {none, data, ping}
+input rx_seq : bool
+
+state last_seq : bool = false
+state data_gap : int[0..10] = 10
+
+output ack_out : bool
+output ack_out_seq : bool
+output applied : bool
+
+// Copies of one command arrive at most 11 ticks apart (t+1 to t+12).
+// The next command starts at least two ticks after the last send of its
+// predecessor. Their arrival windows can touch, but only one frame arrives
+// per tick, so the later command's data cannot arrive first.
+// Same-bit commands with no intervening data are at least 13 arrival ticks
+// apart: a wholly unseen command occupies the host until its give-up.
+// Starting with an expired window accepts either bit on the first arrival.
+rule rx_kind != data -> data_gap = data_gap + 1
+rule rx_seq && (!last_seq || data_gap == 10) ->
+    ack_out = true, ack_out_seq = true, applied = true, last_seq = true, data_gap = 0
+rule !rx_seq && (last_seq || data_gap == 10) ->
+    ack_out = true, applied = true, last_seq = false, data_gap = 0
+rule rx_seq -> ack_out = true, ack_out_seq = true, data_gap = 0
+else -> ack_out = true, data_gap = 0

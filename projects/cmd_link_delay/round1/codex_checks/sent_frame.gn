@@ -1,0 +1,12 @@
+ganglion sent_frame
+
+input kind : {none, data, ping}
+input seq : bool
+input cmd : int[0..3]
+state frame : int[0..9]
+
+// Pack none, ping, data with seq=false, and data with seq=true.
+rule kind == none -> frame = 0
+rule kind == ping -> frame = 1
+rule seq -> frame = cmd + 6
+else -> frame = cmd + 2

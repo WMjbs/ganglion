@@ -1,0 +1,51 @@
+system link
+
+use host_command
+use keepalive
+use host_status
+use device_command
+use device_level
+
+input req : bool
+input cmd : int[0..3]
+input ack_in : bool
+input ack_in_seq : bool
+input rx_kind : {none, data, ping}
+input rx_seq : bool
+input rx_cmd : int[0..3]
+
+wire req -> host_command.req
+wire cmd -> host_command.cmd
+wire ack_in -> host_command.ack_in
+wire ack_in_seq -> host_command.ack_in_seq
+wire host_command.send_data -> keepalive.send_data
+wire host_command.sent_ok -> host_status.sent_ok
+wire host_command.gave_up -> host_status.gave_up
+
+wire rx_kind -> device_command.rx_kind
+wire rx_seq -> device_command.rx_seq
+wire rx_kind -> device_level.rx_kind
+wire rx_cmd -> device_level.rx_cmd
+wire device_command.applied -> device_level.applied
+
+output take = host_command.take
+output tx_kind = keepalive.tx_kind
+output tx_seq = host_command.tx_seq
+output tx_cmd = host_command.tx_cmd
+output sent_ok = host_command.sent_ok
+output gave_up = host_command.gave_up
+output link_err = host_status.link_err
+output ack_out = device_command.ack_out
+output ack_out_seq = device_command.ack_out_seq
+output level = device_level.level
+output applied = device_command.applied
+
+assert take_sends_request: !take || (req && tx_kind == data && tx_cmd == cmd)
+assert finish_excludes_take_and_data: !(sent_ok || gave_up) || (!take && tx_kind != data)
+assert completion_exclusive: !sent_ok || !gave_up
+assert success_requires_ack: !sent_ok || ack_in
+assert give_up_sets_error: !gave_up || link_err
+assert success_clears_error: !sent_ok || !link_err
+assert data_is_acknowledged: (rx_kind == data && ack_out) || (rx_kind != data && !ack_out)
+assert ack_echoes_sequence: !ack_out || ((rx_seq && ack_out_seq) || (!rx_seq && !ack_out_seq))
+assert application_sets_level: !applied || (rx_kind == data && level == rx_cmd)

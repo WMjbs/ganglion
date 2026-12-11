@@ -1,0 +1,58 @@
+check ../link.gns
+
+env app
+env request_hold
+env sent_frame
+env age2 = delay_frame.gn
+env age3 = delay_frame.gn
+env arrival
+env decode_frame
+env ack_delay
+env ownership
+env observed
+
+wire request_hold.pending -> app.pending
+wire app.req -> req
+wire app.cmd -> cmd
+wire app.request -> request_hold.request
+wire take -> request_hold.take
+
+wire tx_kind -> sent_frame.kind
+wire tx_seq -> sent_frame.seq
+wire tx_cmd -> sent_frame.cmd
+wire sent_frame.frame -> age2.previous
+wire age2.frame -> age3.previous
+wire sent_frame.frame -> arrival.first
+wire age2.frame -> arrival.second
+wire age3.frame -> arrival.third
+wire arrival.used_first -> age2.consumed
+wire arrival.used_second -> age3.consumed
+wire arrival.packet -> decode_frame.packet
+wire decode_frame.kind -> rx_kind
+wire decode_frame.seq -> rx_seq
+wire decode_frame.cmd -> rx_cmd
+
+wire ack_out -> ack_delay.present
+wire ack_out_seq -> ack_delay.seq
+wire ack_delay.received -> ack_in
+wire ack_delay.received_seq -> ack_in_seq
+
+wire take -> observed.take
+wire level -> observed.level
+wire rx_kind -> observed.rx_kind
+wire ownership.from_previous -> observed.from_previous
+wire arrival.age -> ownership.age
+wire observed.since_take -> ownership.since_take
+wire observed.latest_received -> ownership.latest_received
+wire observed.previous_received -> ownership.previous_received
+
+always keepalive_deadline: !held(3, tx_kind == none)
+always idle_takes_request: host_command.attempts != 0 || !req || take
+always takes_at_least_three_ticks_apart: !take || !(prev(take) || prev(prev(take)))
+always first_delivery_applies_once: rx_kind != data || (applied && !ownership.already_received) || (!applied && ownership.already_received)
+always applications_are_ordered: !applied || !ownership.from_previous || !observed.latest_received
+always success_confirms_application: !sent_ok || (observed.latest_received && prev(rx_kind == data && !take && !ownership.from_previous))
+always watchdog_deadline: !held(10, rx_kind == none) || level == 0
+always level_holds_between_events: applied || held(10, rx_kind == none) || level == observed.previous_level
+always error_holds_between_results: sent_ok || gave_up || (link_err && prev(link_err)) || (!link_err && !prev(link_err))
+respond command_resolves: take ~> sent_ok || gave_up within 12

@@ -1,0 +1,10 @@
+ganglion decode_frame
+
+input packet : int[0..9]
+output kind : {none, data, ping}
+output seq : bool
+output cmd : int[0..3]
+
+rule packet >= 6 -> kind = data, seq = true, cmd = packet - 6
+rule packet >= 2 -> kind = data, cmd = packet - 2
+rule packet == 1 -> kind = ping

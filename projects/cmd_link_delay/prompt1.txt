@@ -1,0 +1,22 @@
+You are writing a Ganglion system: rule modules (.gn) wired together (.gns), from a problem statement.
+Ganglion compiles every rule module into an exact integer ReLU network and PROVES it equal to its rules,
+proves the system's `assert`s, and proves properties over time of a closed loop (`.gnv`).
+Your files are the specification: they must say exactly what the problem asks.
+
+This folder is your workspace.  Read first:
+- problem.md: the problem.  The system interface (names, types, file name link.gns) is fixed.
+- docs/spec.md: the normative language spec.  Section 2 = the .gn rule language (the FIRST true rule fires;
+  outputs it does not set take their default; states it does not set keep their value; bool targets take only
+  true/false; int assignments saturate).  Section 7 = .gns systems.  Section 8 = .gnv closed loops.
+- examples/ for style (examples/elevator, examples/heater, examples/reflex).
+
+Tools (run from this folder; use any Python 3.9+ with numpy):
+- python -m ganglion system prove link.gns        proves each module's network equals its rules, and your asserts
+- python -m ganglion loop YOUR.gnv                 closed-loop proof of `always` / `respond` properties
+                                                   (you write the world model: env modules for the app and the link)
+Practical limits: keep each module at most about 1,000,000 (inputs x states) cases.  Run one `loop` at a time
+(a closed loop with a few hundred thousand states and many free values needs several GB of memory).
+
+Write link.gns and its .gn modules in this folder (you may add your own .gnv and env modules to check your
+design; they are yours, not part of the answer).  Make sure `system prove link.gns` proves everything.
+When done, reply with a short summary: the modules, the design of the protocol, your asserts, and what you checked.

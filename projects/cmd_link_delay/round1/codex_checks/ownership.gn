@@ -1,0 +1,15 @@
+ganglion ownership
+
+input age : int[0..3]
+input since_take : int[0..2]
+input latest_received : bool
+input previous_received : bool
+output from_previous : bool
+output already_received : bool
+
+// A frame belongs to the previous command if it was sent before the
+// most recent take. Takes are at least three ticks apart.
+rule age > since_take + 1 && previous_received ->
+    from_previous = true, already_received = true
+rule age > since_take + 1 -> from_previous = true
+rule latest_received -> already_received = true

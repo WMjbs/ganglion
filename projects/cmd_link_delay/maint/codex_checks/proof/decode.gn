@@ -1,0 +1,17 @@
+ganglion decode
+
+input packet : int[0..25]
+
+output kind   : {none, data, ping}
+output seq    : bool
+output cmd    : int[0..3]
+output marked : bool
+output later  : bool
+
+rule packet >= 22 -> kind = data, seq = true, cmd = packet - 22, later = true
+rule packet >= 18 -> kind = data, seq = false, cmd = packet - 18, later = true
+rule packet >= 14 -> kind = data, seq = true, cmd = packet - 14, marked = true
+rule packet >= 10 -> kind = data, seq = false, cmd = packet - 10, marked = true
+rule packet >= 6  -> kind = data, seq = true, cmd = packet - 6
+rule packet >= 2  -> kind = data, seq = false, cmd = packet - 2
+rule packet == 1  -> kind = ping

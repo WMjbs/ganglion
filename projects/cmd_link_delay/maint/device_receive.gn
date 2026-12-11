@@ -1,0 +1,28 @@
+ganglion device_receive
+
+input rx_kind : {none, data, ping}
+input rx_seq  : bool
+
+state last_seq : bool = false
+state data_gap : int[0..11] = 11
+
+output ack_out     : bool
+output ack_out_seq : bool
+output applied     : bool
+
+// Count completed ticks without data, independently of the level watchdog.
+// The first copy can arrive at send+1 and the fourth at send+9+3. Thus two
+// copies of a command can be 11 ticks apart, with 10 intervening ticks.
+// After sent_ok the last old copy can arrive at most two ticks later,
+// which is the earliest possible arrival for the next command. Only one
+// can arrive on that tick. At give-up all copies have arrived or expired.
+// An unseen opposite-bit command times out 12 ticks after its first send.
+// Even if the last old copy arrives one tick after that send, the earliest
+// same-bit reuse arrives 13 ticks after that old copy.
+rule rx_kind == data && rx_seq && (!last_seq || data_gap == 11) ->
+    ack_out = true, ack_out_seq = true, applied = true, last_seq = true, data_gap = 0
+rule rx_kind == data && !rx_seq && (last_seq || data_gap == 11) ->
+    ack_out = true, ack_out_seq = false, applied = true, last_seq = false, data_gap = 0
+rule rx_kind == data && rx_seq -> ack_out = true, ack_out_seq = true, data_gap = 0
+rule rx_kind == data           -> ack_out = true, ack_out_seq = false, data_gap = 0
+else                           -> data_gap = data_gap + 1

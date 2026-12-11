@@ -1,0 +1,18 @@
+ganglion tag
+
+input select  : bool
+input take    : bool
+input sent_ok : bool
+input gave_up : bool
+
+state phase : {before, active, after}
+
+output offset  : int[0..16]
+output marking : bool
+
+// Select any one accepted command. Retries carry its tag until it finishes.
+// Data sent for subsequent commands gets a different tag.
+rule phase == before && take && select -> phase = active, offset = 8, marking = true
+rule phase == active && (sent_ok || gave_up) -> phase = after, offset = 8
+rule phase == active -> offset = 8
+rule phase == after  -> offset = 16

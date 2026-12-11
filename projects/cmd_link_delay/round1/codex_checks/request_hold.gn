@@ -1,0 +1,8 @@
+ganglion request_hold
+
+input request : int[0..4]
+input take : bool
+state pending : int[0..4]
+
+rule take -> pending = 0
+else -> pending = request

@@ -1,0 +1,68 @@
+check link.gns
+
+env request = proof/app_request.gn
+env app = proof/app.gn
+env ack = proof/ack_link.gn
+env tag = proof/tag.gn
+env encode = proof/encode.gn
+env age_one = proof/slot.gn
+env age_two = proof/slot.gn
+env age_three = proof/slot.gn
+env channel = proof/channel.gn
+env frame = proof/decode.gn
+
+wire take -> app.take
+wire app.pending -> request.pending
+wire request.req -> req
+wire request.req -> app.req
+wire app.command -> cmd
+
+wire ack_out -> ack.ack_out
+wire ack_out_seq -> ack.ack_out_seq
+wire ack.arrived -> ack_in
+wire ack.seq -> ack_in_seq
+
+wire take -> tag.take
+wire sent_ok -> tag.sent_ok
+wire gave_up -> tag.gave_up
+wire tx_kind -> encode.kind
+wire tx_seq -> encode.seq
+wire tx_cmd -> encode.cmd
+wire tag.offset -> encode.offset
+
+wire encode.packet -> age_one.incoming
+wire channel.next_two -> age_two.incoming
+wire channel.next_three -> age_three.incoming
+wire age_one.packet -> channel.one
+wire age_two.packet -> channel.two
+wire age_three.packet -> channel.three
+wire channel.delivered -> frame.packet
+wire frame.kind -> rx_kind
+wire frame.seq -> rx_seq
+wire frame.cmd -> rx_cmd
+
+// The proof tag identifies an arbitrary accepted command even when bits
+// and payloads repeat. "later" identifies any command accepted after it.
+always first_copy_applies: !frame.marked || prev(once(frame.marked)) || applied
+always no_duplicate_application: !(frame.marked && prev(once(frame.marked)) && applied)
+always application_order: !(frame.marked && applied && once(frame.later && applied))
+always success_confirms_application: !(tag.phase == active && sent_ok) || once(frame.marked && applied)
+always applied_command_value: !(frame.marked && applied) || ((level == 0 && once(13, tag.marking && cmd == 0)) || (level == 1 && once(13, tag.marking && cmd == 1)) || (level == 2 && once(13, tag.marking && cmd == 2)) || (level == 3 && once(13, tag.marking && cmd == 3)))
+
+// If the first copy has not expired undelivered, that command is applied
+// within three ticks, even if the return ACK is lost.
+always delivered_first_copy_applies_by_deadline: !(prev(prev(prev(tag.marking))) && (age_three.packet == 0 || channel.age == 3)) || once(3, frame.marked && applied)
+
+always first_copy_ack_confirms: !(prev(frame.marked && applied && once(4, tag.marking)) && ack_in) || sent_ok
+always take_exactly_when_ready: (take && req && host_transfer.attempts == 0) || (!take && (!req || host_transfer.attempts != 0))
+always first_send_alternates_bit: !take || (tx_seq && !host_transfer.seq) || (!tx_seq && host_transfer.seq)
+always retry_spacing: !(tx_kind == data && !take) || (prev(prev(prev(tx_kind == data))) && !once(2, prev(tx_kind == data)))
+always retry_deadline: !(prev(prev(prev(tx_kind == data && host_transfer.attempts < 3))) && !once(2, prev(sent_ok || gave_up)) && !sent_ok) || (tx_kind == data && !take)
+always fourth_deadline: !(prev(prev(prev(tx_kind == data && host_transfer.attempts == 3))) && !once(2, prev(sent_ok || gave_up)) && !sent_ok) || gave_up
+always no_early_give_up: !gave_up || prev(prev(prev(tx_kind == data && host_transfer.attempts == 3)))
+always error_latches: sent_ok || gave_up || (link_err && prev(link_err)) || (!link_err && !prev(link_err))
+always keepalive: !held(3, tx_kind == none)
+always watchdog: !held(10, rx_kind == none) || level == 0
+always stays_safe_until_applied: !since(!applied, held(10, rx_kind == none)) || level == 0
+always level_holds_between_updates: applied || held(10, rx_kind == none) || (level == 0 && (!prev(true) || prev(level == 0))) || (level == 1 && prev(level == 1)) || (level == 2 && prev(level == 2)) || (level == 3 && prev(level == 3))
+respond finishes: take ~> sent_ok || gave_up within 12

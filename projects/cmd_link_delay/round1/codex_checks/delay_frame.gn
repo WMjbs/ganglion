@@ -1,0 +1,8 @@
+ganglion delay_frame
+
+input previous : int[0..9]
+input consumed : bool
+state frame : int[0..9]
+
+rule consumed -> frame = 0
+else -> frame = previous

@@ -1,0 +1,3 @@
+The receiver forgot a command after assuming retries could arrive at most nine ticks apart. With the new link, those copies can arrive eleven ticks apart. The receiver now ACKs late duplicates without reapplying them, and still accepts a new command that reuses the same sequence bit.
+
+`system prove link.gns` passed all five module proofs and ten assertions. The [closed-loop proof](D:/develop/other/hobby/ganglion/build/cld_maint_ws/link.gnv) passed for arbitrary request timing, loss, and reordering, with the app cycling through all four payloads. I also replayed the reported failure and the maximum-delay case. Both late copies were ACKed without a second application.

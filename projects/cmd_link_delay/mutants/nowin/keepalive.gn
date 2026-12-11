@@ -1,0 +1,9 @@
+ganglion keepalive
+
+input send_data : bool
+state quiet_ticks : int[0..2] = 0
+output tx_kind : {none, data, ping}
+
+rule send_data -> tx_kind = data, quiet_ticks = 0
+rule quiet_ticks == 2 -> tx_kind = ping, quiet_ticks = 0
+else -> quiet_ticks = quiet_ticks + 1

@@ -1,0 +1,6 @@
+ganglion slot
+
+input incoming : int[0..25]
+state packet  : int[0..25]
+
+else -> packet = incoming
