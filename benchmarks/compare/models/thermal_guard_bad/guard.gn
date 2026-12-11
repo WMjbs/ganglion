@@ -1,0 +1,22 @@
+// R5 고장 잠금, R7 알림.  먼저 난 고장이 유지되고, 리셋 조건에서만 풀린다.
+ganglion guard
+
+input  sensor_bad : bool
+input  hot        : bool
+input  no_rise    : bool
+input  runaway    : bool
+input  reset      : bool
+input  reading    : int[0..300]
+state  fault      : {none, sensor, overheat, no_rise, runaway} = none
+output code       : {none, sensor, overheat, no_rise, runaway} = none
+output alarm      : bool
+
+rule sensor_bad                              -> fault = sensor,   code = sensor,   alarm = true
+rule hot                                     -> fault = overheat, code = overheat, alarm = true
+rule fault != none && reset && reading < 50  -> fault = none
+rule fault == sensor                         -> code = sensor,   alarm = true
+rule fault == overheat                       -> code = overheat, alarm = true
+rule fault == no_rise                        -> code = no_rise,  alarm = true
+rule fault == runaway                        -> code = runaway,  alarm = true
+rule no_rise                                 -> fault = no_rise, code = no_rise, alarm = true
+rule runaway                                 -> fault = runaway, code = runaway, alarm = true

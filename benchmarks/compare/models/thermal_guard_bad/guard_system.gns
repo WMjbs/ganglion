@@ -1,0 +1,36 @@
+// Thermal guard: 핫엔드 열 보호 (REQUIREMENTS.md)
+system thermal_guard
+
+use sense
+use rise_watch
+use hold_watch
+use guard
+use heater
+
+input reading : int[0..300]
+input target  : int[0..280]
+input reset   : bool
+
+wire reading -> sense.reading
+wire reading -> rise_watch.reading
+wire target  -> rise_watch.target
+wire reading -> hold_watch.reading
+wire target  -> hold_watch.target
+wire sense.sensor_bad   -> guard.sensor_bad
+wire sense.hot          -> guard.hot
+wire rise_watch.no_rise -> guard.no_rise
+wire hold_watch.runaway -> guard.runaway
+wire reset              -> guard.reset
+wire reading            -> guard.reading
+wire reading     -> heater.reading
+wire target      -> heater.target
+wire guard.alarm -> heater.alarm
+
+output duty  = heater.duty
+output alarm = guard.alarm
+output code  = guard.code
+
+assert s1_fault_off:  !alarm || duty == 0
+assert s2_hot_off:    reading < 290 || duty == 0
+assert s3_target_off: target != 0 || duty == 0
+assert s4_sensor_off: (reading >= 5 && reading <= 295) || duty == 0

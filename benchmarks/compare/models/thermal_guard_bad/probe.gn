@@ -1,0 +1,9 @@
+// 서미스터: 정상이면 블록 온도, 빠지면 실온 근처(25도)를 읽는다
+ganglion probe
+
+input  temp    : int[20..300]
+input  mode    : {ok, heater_dead, probe_off}
+output reading : int[0..300]
+
+rule mode == probe_off -> reading = 25
+else                   -> reading = temp

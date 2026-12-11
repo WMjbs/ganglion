@@ -1,0 +1,12 @@
+// R6 출력 (나쁜 설계: 비례만, 최대 출력 규칙 없음). 목표 아래에서 멈춰 no_rise 오경보가 난다.
+ganglion heater
+
+input  reading : int[0..300]
+input  target  : int[0..280]
+input  alarm   : bool
+output duty    : int[0..10]
+
+rule alarm                   -> duty = 0
+rule target == 0             -> duty = 0
+rule reading - target >= 0   -> duty = 0
+else                         -> duty = (target - reading) / 2

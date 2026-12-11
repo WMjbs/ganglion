@@ -1,0 +1,9 @@
+// R1 센서 고장, R2 최고 온도
+ganglion sense
+
+input  reading    : int[0..300]
+output sensor_bad : bool
+output hot        : bool
+
+rule reading < 5 || reading > 295 -> sensor_bad = true
+rule reading >= 290               -> hot = true

@@ -1,0 +1,13 @@
+// 사용자: 매 틱 목표를 끄기 / PLA(200) / PETG(240) 중 하나로 바꿀 수 있다
+ganglion user
+
+input  pick    : {off, pla, petg}
+state  last    : {off, pla, petg} = off
+output target  : int[0..280]
+output changed : bool
+
+rule pick == pla  && last != pla  -> target = 200, changed = true, last = pla
+rule pick == petg && last != petg -> target = 240, changed = true, last = petg
+rule pick == off  && last != off  -> target = 0,   changed = true, last = off
+rule pick == pla                  -> target = 200
+rule pick == petg                 -> target = 240

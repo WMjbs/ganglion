@@ -1,0 +1,16 @@
+// R3 가열 감시: 목표보다 10도 넘게 낮으면 20틱 안에 기준점보다 2도 이상 올라야 한다
+ganglion rise_watch
+
+input  reading     : int[0..300]
+input  target      : int[0..280]
+state  last_target : int[0..280] = 0
+state  base        : int[0..300] = 0     // 기준점 온도
+state  timer       : int[0..19] = 0      // 기준점 이후 오르지 않은 틱 수
+output no_rise     : bool
+
+rule target != last_target     -> last_target = target, base = reading, timer = 0
+rule target == 0               -> base = reading, timer = 0
+rule target - reading <= 10    -> base = reading, timer = 0      // 가열 감시 밖
+rule reading - base >= 2       -> base = reading, timer = 0      // 올랐다: 기준점을 새로 잡는다
+rule timer >= 19               -> no_rise = true                 // 이번 틱이 20번째
+else                           -> timer = timer + 1
