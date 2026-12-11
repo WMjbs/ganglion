@@ -4,6 +4,12 @@
 
 > **English summary** — *(the rest of this README and the docs are in Korean)*
 >
+> **Focus (2026-12-11)**: Ganglion is a small language and toolset for **proved control logic** — rule modules,
+> wiring with safety asserts, and properties over time (response guarantees with the exact worst wait).
+> Networks are one output format (chosen for input-independent timing or swappable weight tables), next to plain C.
+> Why: a side-by-side study against if/else C + CBMC ([benchmarks/s3](benchmarks/s3/README.md)) showed the proofs,
+> not the network form, are what sets it apart. The description below is the original network-centred one.
+>
 > Ganglion turns rule logic ("if the score is ≥ 90 then A, …", "when the timer fires, switch the light") into a
 > small **integer-weight ReLU network that behaves exactly like the rules**: no training, no approximation.
 > An AI writes the rules (`.gn` language) and may hand-design weights; a compiler produces weights automatically;
