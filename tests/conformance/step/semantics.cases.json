@@ -1,0 +1,336 @@
+{
+ "program": "semantics.gn",
+ "note": "Each case: inputs and current state -> outputs and next state, per spec §2.7. Worked by hand.",
+ "cases": [
+  {
+   "in": {
+    "a": 0,
+    "b": 0,
+    "go": false,
+    "m": "stop"
+   },
+   "state": {
+    "n": 2,
+    "mode": "on"
+   },
+   "out": {
+    "q": 0,
+    "f": false,
+    "k": "mid"
+   },
+   "next": {
+    "n": 2,
+    "mode": "off"
+   },
+   "why": "rule 1 fires; f and k take their defaults; n keeps its value"
+  },
+  {
+   "in": {
+    "a": 3,
+    "b": 2,
+    "go": true,
+    "m": "idle"
+   },
+   "state": {
+    "n": 4,
+    "mode": "off"
+   },
+   "out": {
+    "q": 0,
+    "f": true,
+    "k": "mid"
+   },
+   "next": {
+    "n": 5,
+    "mode": "off"
+   },
+   "why": "2*3-2 = 4 >= 3; q = floor(1/4) = 0; n = 4+3 = 7 saturates to 5"
+  },
+  {
+   "in": {
+    "a": 2,
+    "b": 10,
+    "go": true,
+    "m": "idle"
+   },
+   "state": {
+    "n": 0,
+    "mode": "off"
+   },
+   "out": {
+    "q": 1,
+    "f": false,
+    "k": "lo"
+   },
+   "next": {
+    "n": 0,
+    "mode": "off"
+   },
+   "why": "2*2-10 = -6 < 3, a != b, m == idle: else fires, q default 1"
+  },
+  {
+   "in": {
+    "a": 4,
+    "b": 5,
+    "go": true,
+    "m": "idle"
+   },
+   "state": {
+    "n": 2,
+    "mode": "on"
+   },
+   "out": {
+    "q": -1,
+    "f": true,
+    "k": "mid"
+   },
+   "next": {
+    "n": 5,
+    "mode": "on"
+   },
+   "why": "2*4-5 = 3 >= 3; q = floor(-1/4) = -1 (toward minus infinity); n = 2+4 = 6 saturates to 5"
+  },
+  {
+   "in": {
+    "a": 1,
+    "b": -1,
+    "go": true,
+    "m": "run"
+   },
+   "state": {
+    "n": 1,
+    "mode": "off"
+   },
+   "out": {
+    "q": 0,
+    "f": true,
+    "k": "mid"
+   },
+   "next": {
+    "n": 2,
+    "mode": "off"
+   },
+   "why": "2+1 = 3 >= 3; q = floor(2/4) = 0; n = 1+1 = 2"
+  },
+  {
+   "in": {
+    "a": -9,
+    "b": 7,
+    "go": false,
+    "m": "run"
+   },
+   "state": {
+    "n": 1,
+    "mode": "off"
+   },
+   "out": {
+    "q": -3,
+    "f": false,
+    "k": "mid"
+   },
+   "next": {
+    "n": 1,
+    "mode": "on"
+   },
+   "why": "rule 4: q = -63 saturates to -3; mode = on"
+  },
+  {
+   "in": {
+    "a": 4,
+    "b": 4,
+    "go": false,
+    "m": "idle"
+   },
+   "state": {
+    "n": 0,
+    "mode": "off"
+   },
+   "out": {
+    "q": 1,
+    "f": false,
+    "k": "hi"
+   },
+   "next": {
+    "n": 0,
+    "mode": "off"
+   },
+   "why": "rule 3: n = 0-1 saturates to 0"
+  },
+  {
+   "in": {
+    "a": 5,
+    "b": -10,
+    "go": true,
+    "m": "stop"
+   },
+   "state": {
+    "n": 5,
+    "mode": "on"
+   },
+   "out": {
+    "q": 0,
+    "f": false,
+    "k": "mid"
+   },
+   "next": {
+    "n": 5,
+    "mode": "off"
+   },
+   "why": "rule 1 comes first even though rule 2 also holds"
+  },
+  {
+   "in": {
+    "a": 2,
+    "b": 3,
+    "go": true,
+    "m": "idle"
+   },
+   "state": {
+    "n": 2,
+    "mode": "off"
+   },
+   "out": {
+    "q": 1,
+    "f": false,
+    "k": "lo"
+   },
+   "next": {
+    "n": 2,
+    "mode": "off"
+   },
+   "why": "2*2-3 = 1 < 3"
+  },
+  {
+   "in": {
+    "a": -6,
+    "b": -9,
+    "go": true,
+    "m": "idle"
+   },
+   "state": {
+    "n": 2,
+    "mode": "off"
+   },
+   "out": {
+    "q": 1,
+    "f": false,
+    "k": "lo"
+   },
+   "next": {
+    "n": 2,
+    "mode": "off"
+   },
+   "why": "2*-6+9 = -3 < 3; else"
+  },
+  {
+   "in": {
+    "a": 0,
+    "b": -10,
+    "go": true,
+    "m": "idle"
+   },
+   "state": {
+    "n": 2,
+    "mode": "off"
+   },
+   "out": {
+    "q": 2,
+    "f": true,
+    "k": "mid"
+   },
+   "next": {
+    "n": 2,
+    "mode": "off"
+   },
+   "why": "0+10 = 10 >= 3; q = floor(10/4) = 2; n = 2+0"
+  },
+  {
+   "in": {
+    "a": -1,
+    "b": -6,
+    "go": true,
+    "m": "idle"
+   },
+   "state": {
+    "n": 2,
+    "mode": "off"
+   },
+   "out": {
+    "q": 1,
+    "f": true,
+    "k": "mid"
+   },
+   "next": {
+    "n": 1,
+    "mode": "off"
+   },
+   "why": "-2+6 = 4 >= 3; q = floor(5/4) = 1; n = 2-1"
+  },
+  {
+   "in": {
+    "a": -2,
+    "b": -10,
+    "go": true,
+    "m": "idle"
+   },
+   "state": {
+    "n": 2,
+    "mode": "off"
+   },
+   "out": {
+    "q": 2,
+    "f": true,
+    "k": "mid"
+   },
+   "next": {
+    "n": 0,
+    "mode": "off"
+   },
+   "why": "-4+10 = 6 >= 3; q = floor(8/4) = 2; n = 2-2 = 0"
+  },
+  {
+   "in": {
+    "a": 1,
+    "b": 9,
+    "go": false,
+    "m": "run"
+   },
+   "state": {
+    "n": 2,
+    "mode": "off"
+   },
+   "out": {
+    "q": 3,
+    "f": false,
+    "k": "mid"
+   },
+   "next": {
+    "n": 2,
+    "mode": "on"
+   },
+   "why": "rule 4: q = 9 saturates to 3"
+  },
+  {
+   "in": {
+    "a": -7,
+    "b": -10,
+    "go": true,
+    "m": "idle"
+   },
+   "state": {
+    "n": 3,
+    "mode": "on"
+   },
+   "out": {
+    "q": 1,
+    "f": false,
+    "k": "lo"
+   },
+   "next": {
+    "n": 3,
+    "mode": "on"
+   },
+   "why": "2*-7+10 = -4 < 3, a != b, m == idle: else; states keep their values"
+  }
+ ]
+}

@@ -1,0 +1,13 @@
+{"note": "Verdicts of spec §8.6 for harnesses in this repository. worst = exact worst wait (null: infinite).",
+ "harnesses": [
+  {"path": "projects/thermal_guard/loop.gnv",
+   "props": {"t3_no_false_alarm": {"holds": true}, "t4_latched": {"holds": true},
+             "t1_dead_heater": {"holds": true, "worst": 21}, "t2_probe_off": {"holds": true, "worst": 20}}},
+  {"path": "examples/elevator/loop.gnv",
+   "props": {"stays_in_shaft": {"holds": true}, "never_moves_open": {"holds": true},
+             "keeps_moving_between_floors": {"holds": true}, "door_dwell": {"holds": true},
+             "serve0": {"holds": true, "worst": 22}, "serve1": {"holds": true, "worst": 10},
+             "serve2": {"holds": true, "worst": 22}}},
+  {"path": "examples/elevator/round1/starvation.gnv",
+   "props": {"serve2": {"holds": false, "worst": null}}}
+ ]}

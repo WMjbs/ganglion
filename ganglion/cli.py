@@ -394,8 +394,9 @@ def cmd_system(args) -> int:
                     scope = ("for ANY weights of " + ", ".join(open_mods)) if open_mods and not dep else \
                             ("for these weights of " + ", ".join(dep)) if dep else "always"
                     print(f"  PROVED      {a.name}: {a.text}")
+                    how = "symbolic (Z3)" if r.method == "symbolic" else f"{r.cases:,} cases"
                     print(f"              {scope}; uses {', '.join(r.opened) or 'no module'}, "
-                          f"{r.cases:,} cases, {r.seconds:.2f}s")
+                          f"{how}, {r.seconds:.2f}s")
                 else:
                     ok = False
                     print(f"  NOT PROVED  {a.name}: {a.text}")
@@ -509,6 +510,20 @@ def cmd_build(args) -> int:
         print(str(e))
         return 1
     return 0
+
+
+def cmd_certify(args) -> int:
+    from .cert import certify
+    path = certify(args.root, args.output, assert_limit=args.assert_limit)
+    import json
+    with open(path, encoding="utf-8") as f:
+        cert = json.load(f)
+    print(f"wrote {path}: {len(cert['claims'])} claim(s)"
+          + (f"; NOT proved: {'; '.join(cert['unproved'])}" if cert["unproved"] else ""))
+    failing = [c["name"] for c in cert["claims"] if c.get("holds") is False]
+    if failing:
+        print(f"properties that FAIL (the certificate holds their counterexamples): {', '.join(failing)}")
+    return 0 if not cert["unproved"] and not failing else 1
 
 
 def cmd_recheck(args) -> int:
@@ -650,6 +665,13 @@ def main(argv=None) -> int:
     s = sub.add_parser("recheck", help="re-check a build certificate: hashes, proofs, regenerated outputs")
     s.add_argument("cert", help="NAME.cert.json written by build")
     s.set_defaults(fn=cmd_recheck)
+
+    s = sub.add_parser("certify", help="prove a .gns or .gnv and write a certificate (spec §9, ganglion-cert/2) "
+                                        "that an independent checker can confirm")
+    s.add_argument("root", help="SYSTEM.gns or HARNESS.gnv")
+    s.add_argument("-o", "--output", default="cert", help="output folder (default: cert)")
+    s.add_argument("--assert-limit", type=int, default=ASSERT_LIMIT)
+    s.set_defaults(fn=cmd_certify)
 
     s = sub.add_parser("loop", help="properties over time (.gnv): every reachable state of the system in a closed "
                                      "loop with a world model; always / respond, worst-case waits")

@@ -497,6 +497,7 @@ class AssertProof:
     seconds: float
     example: dict = None  # a failing case: the free values and what the opened modules output
     note: str = ""
+    method: str = "exhaustive"  # "exhaustive" (every case of the abstraction) | "symbolic" (Z3, rule modules)
 
 
 class _TooBig(Exception):
@@ -572,7 +573,10 @@ def _check_assert(s: System, a: Assert, opened: set, limit: int, max_examples: i
 
 def _example(s: System, a: Assert, order, keys, types, radix, i) -> dict:
     combo = [domain(t)[int(j)] for t, j in zip(types, np.unravel_index(i, radix))] if keys else []
-    vals = dict(zip(keys, combo))
+    return _example_of(s, a, order, dict(zip(keys, combo)))
+
+
+def _example_of(s: System, a: Assert, order, vals: dict) -> dict:
     engine = rules_engine(s)
     out_src = {o: src for o, src, _ in s.outputs}
     outs, mins = {}, {}
@@ -597,6 +601,71 @@ def _example(s: System, a: Assert, order, keys, types, radix, i) -> dict:
     ex["opened inputs"] = mins
     ex["opened outputs"] = {m: outs[m] for m in order}
     return ex
+
+
+def _check_assert_z3(s: System, a: Assert, opened: set, timeout_s: float = 120.0):
+    """The same abstraction as _check_assert, asked of Z3 instead of enumerated (rule modules only).
+    Returns ("proved", None) | ("counterexample", example) | ("unknown", None)."""
+    import z3
+    from .symtemporal import Encoder
+    order, free, _ = _abstraction(s, a, opened, 1 << 200)
+    enc = Encoder()
+    z = {}
+    dom = []
+    for k, t in free.items():
+        x = enc.var("|" + "/".join(str(p) for p in k) + "|", t)
+        z[k] = x
+        dom.append(enc.dom(x, t))
+    outs = {}
+    for m in order:
+        prog = s.modules[m].prog
+        ins = {}
+        for v in prog.inputs:
+            src = s.wire_into(m, v.name).src
+            ins[v.name] = z[src] if src in z else outs[src[0]][src[1]]
+        st = {v.name: z[("state", m, v.name)] for v in prog.states}
+        outs[m], _ = enc.step(prog, ins, st)
+    out_src = {o: src for o, src, _ in s.outputs}
+    env, types = {}, {}
+    for r in a.refs:
+        src = out_src.get(r, (None, r))
+        env[r] = z[src] if src in z else outs[src[0]][src[1]]
+        types[r] = s.source_type(src)
+    solver = z3.Solver()
+    solver.set("timeout", int(timeout_s * 1000))
+    solver.add(dom + [z3.Not(enc.cond(a.cond, env, types))])
+    res = solver.check()
+    if res == z3.unsat:
+        return "proved", None
+    if res != z3.sat:
+        return "unknown", None
+    mdl = solver.model()
+    inv = {i: n for n, i in enc.ids.items()}
+
+    def back(k, t):
+        v = mdl.eval(z[k], model_completion=True)
+        if isinstance(t, BoolT):
+            return z3.is_true(v)
+        n = v.as_long()
+        return n if isinstance(t, IntT) else inv.get(n, t.values[0])
+    vals = {k: back(k, t) for k, t in free.items()}
+    return "counterexample", _example_of(s, a, order, vals)
+
+
+def _prove_assert_z3(s: System, a: Assert, t0: float, total: int):
+    """Fallback when enumeration is too big: open every rule module, ask Z3, then drop modules it does not need."""
+    opened = {m for m in s.order if not s.modules[m].open}
+    if not opened or any(s.modules[m].open for m in opened):
+        return None
+    st, ex = _check_assert_z3(s, a, opened)
+    if st != "proved":
+        return None
+    for m in sorted(opened, key=lambda m: s.order.index(m)):
+        if _check_assert_z3(s, a, opened - {m})[0] == "proved":
+            opened.discard(m)
+    return AssertProof(a.name, True, [m for m in s.order if m in opened], [m for m in s.order if m not in opened],
+                       total, time.perf_counter() - t0, note="symbolic (Z3): too many cases to enumerate",
+                       method="symbolic")
 
 
 def _space_of(s: System, a: Assert, opened: set) -> int:
@@ -649,6 +718,9 @@ def prove_assert(s: System, a: Assert, limit: int = ASSERT_LIMIT, max_examples: 
         if step:
             opened |= step
         else:
+            z = _prove_assert_z3(s, a, t0, total)
+            if z is not None:
+                return z
             note = "" if "too big" not in ex else f"the abstraction passed {limit:,} cases"
             if "too big" in ex:
                 ex = None

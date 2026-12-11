@@ -612,6 +612,7 @@ class TemporalProof:
     bound: int = None
     nodes: int = 0
     seconds: float = 0.0
+    evidence: dict = None  # what a certificate needs (cert.py): the explored product, ranks, a lasso's parts
 
 
 def _product(loop: Loop, R, nxt, sig, mon: Monitors, extra):
@@ -763,7 +764,8 @@ def prove_property(loop: Loop, explored, prop: Prop) -> TemporalProof:
             return TemporalProof(prop, False, f"fails on tick {len(trace) - 1} of the run below", trace,
                                  seconds=time.time() - t0)
         return TemporalProof(prop, True, f"holds on every tick ({r['nodes'].size:,} reachable states x "
-                                         f"{loop.F:,} free values)", nodes=r["nodes"].size, seconds=time.time() - t0)
+                                         f"{loop.F:,} free values)", nodes=r["nodes"].size, seconds=time.time() - t0,
+                             evidence={"r": r, "mon": mon})
     r = _product(loop, R, nxt, sig, mon, _Respond(ids))
     nodes, M, unpack = r["nodes"], r["M"], r["unpack"]
     counted = unpack(nodes % M)[-1].astype(bool)
@@ -805,7 +807,8 @@ def prove_property(loop: Loop, explored, prop: Prop) -> TemporalProof:
         trace = _path_to(r["parent"], node) + start + cyc + cyc
         return TemporalProof(prop, False, f"can wait forever: the last {2 * len(cyc)} ticks below repeat a "
                                           f"{len(cyc)}-tick cycle with no disturbance", trace,
-                             nodes=nodes.size, seconds=time.time() - t0)
+                             nodes=nodes.size, seconds=time.time() - t0,
+                             evidence={"mon": mon, "prefix": _path_to(r["parent"], node) + start, "cycle": cyc})
     bound = int(height.max()) if cn.size else 0
     trace = None
     if cn.size:
@@ -818,7 +821,7 @@ def prove_property(loop: Loop, explored, prop: Prop) -> TemporalProof:
     ok = prop.within is None or bound <= prop.within
     what = f"worst wait {bound} counted tick(s)" + (f" (limit {prop.within})" if prop.within is not None else "")
     return TemporalProof(prop, ok, what + f"; {nodes.size:,} reachable states with the monitor", trace, bound,
-                         nodes.size, time.time() - t0)
+                         nodes.size, time.time() - t0, evidence={"r": r, "mon": mon, "cn": cn, "height": height})
 
 
 def fmt_trace(loop: Loop, explored, trace: list, show: list = None) -> list:

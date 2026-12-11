@@ -43,9 +43,13 @@ def digest(data: bytes, text: bool = True) -> str:
     return hashlib.sha256(data.replace(b"\r\n", b"\n") if text else data).hexdigest()
 
 
+TEXT_SUFFIXES = (".gn", ".gns", ".gnv", ".json", ".md", ".txt", ".csv", ".c", ".h")
+
+
 def file_digest(path: str) -> str:
+    """SHA-256; text files (by suffix, spec §9.1) with CRLF read as LF, everything else (.gnt, .gz, ...) as stored."""
     with open(path, "rb") as f:
-        return digest(f.read(), text=not path.endswith(".gnt"))
+        return digest(f.read(), text=path.lower().endswith(TEXT_SUFFIXES))
 
 
 def _net_bytes(net: Network) -> bytes:
@@ -123,7 +127,7 @@ def _system_proofs(s, nets, limit, time_limit, assert_limit, log) -> tuple:
             scope = ("for any weights of " + ", ".join(open_mods)) if open_mods and not dep else \
                     ("for these weights of " + ", ".join(dep)) if dep else "always"
             asserts.append({"name": a.name, "text": a.text, "ok": r.ok, "scope": scope, "cases": r.cases,
-                            "seconds": round(r.seconds, 2)})
+                            "method": r.method, "seconds": round(r.seconds, 2)})
             log(f"  assert {a.name:<16} {'PROVED' if r.ok else 'NOT PROVED'}  ({scope})")
     return mods, asserts
 

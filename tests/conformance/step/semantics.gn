@@ -1,0 +1,18 @@
+// 한 스텝 의미의 경계: 첫 규칙, 기본값, 상태 유지, 포화, 내림 나눗셈(음수), 정규화된 비교, 나열
+ganglion semantics
+
+input  a    : int[-10..10]
+input  b    : int[-10..10]
+input  go   : bool
+input  m    : {idle, run, stop}
+state  n    : int[0..5] = 2
+state  mode : {off, on} = off
+output q    : int[-3..3] = 1
+output f    : bool
+output k    : {lo, mid, hi} = mid
+
+rule m == stop                -> q = 0, mode = off
+rule go && 2*a - b >= 3       -> q = (a - b) / 4, n = n + a, f = true
+rule a == b                   -> k = hi, n = n - 1
+rule m != idle                -> q = a * b, mode = on
+else                          -> k = lo
