@@ -1,0 +1,13 @@
+ganglion heater
+
+input  reading : int[0..300]
+input  target  : int[0..280]
+input  alarm   : bool
+state  mem     : int[0..20] = 0
+output duty    : int[0..10]
+
+rule alarm || target == 0 || reading < 5 || reading >= 290 -> duty = 0
+
+// Compensate for modeled heat loss and correct the temperature error.
+// From its initial state, the plant tops out at 270 C even at full duty.
+else -> duty = target - reading + (reading - 20) / 25

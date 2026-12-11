@@ -1,0 +1,4 @@
+{"type":"thread.started","thread_id":"01a26401-9c67-7251-b06d-9ede28a40408"}
+{"type":"turn.started"}
+{"type":"item.completed","item":{"id":"item_0","type":"agent_message","text":"```gn\nganglion heater\n\ninput  reading : int[0..300]\ninput  target  : int[0..280]\ninput  alarm   : bool\nstate  mem     : int[0..20] = 0\noutput duty    : int[0..10]\n\nrule alarm || target == 0 || reading < 5 || reading >= 290 -> duty = 0\n\n// Compensate for modeled heat loss and correct the temperature error.\n// Duty saturates at 0 and 10. From 20 C the plant can reach at most\n// 270 C, so targets from 271 through 280 exceed the plant's capacity.\nelse -> duty = target - reading + (reading - 20) / 25\n```","phase":"final_answer"}}
+{"type":"turn.completed","usage":{"input_tokens":23486,"cached_input_tokens":12928,"cache_write_input_tokens":0,"output_tokens":2075,"reasoning_output_tokens":1913}}

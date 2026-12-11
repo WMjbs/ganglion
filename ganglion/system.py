@@ -13,9 +13,9 @@
 Two kinds of module:
   A. rule module: the .gn has rules.  Its network (compiled, or written by an AI with "net") must equal the rules
      on the whole declared domain.
-  B. open module: the .gn only declares inputs and outputs (bool/int, no states); the weights come from "net"
+  B. open module: the .gn only declares inputs, outputs and states (bool/int); the weights come from "net"
      and nothing says what they must compute, except the system's asserts.  An exact clamp (ReLU) is appended to
-     its network so every output stays inside its declared type, whatever the weights are.
+     its network so every output and next state stays inside its declared type, whatever the weights are.
 
 One tick: modules run in wire order (a module runs after every module it reads from), each doing one step of
 its own rules, so a value travels through the whole chain in the same tick.  Feedback goes through a module's
@@ -235,14 +235,14 @@ def _parse_assert(s: System, name: str, text: str, ln: int, err) -> Assert:
 
 
 def guard(prog, net: Network) -> Network:
-    """Append an exact clamp to every output: y -> lo + relu(y - lo) - relu(y - hi), so whatever the weights,
-    each output is inside its declared type (bool: [0, 1]).  It reuses the last (linear) layer as the input of
+    """Append an exact clamp to every output and next state: y -> lo + relu(y - lo) - relu(y - hi), so whatever
+    the weights, each one is inside its declared type (bool: [0, 1]).  It reuses the last (linear) layer as the input of
     one new ReLU layer, so the network gets one layer deeper, no more."""
     last = net.layers[-1]
     rows_W, rows_b, out_W, out_b = [], [], [], []
     k = 0
-    n_units = 2 * len(prog.outputs)
-    for v in prog.outputs:
+    n_units = 2 * (len(prog.outputs) + len(prog.states))
+    for v in prog.outputs + prog.states:
         lo, hi = (0, 1) if isinstance(v.type, BoolT) else (v.type.lo, v.type.hi)
         rows_W += [last.W[k], last.W[k]]
         rows_b += [last.b[k] - lo, last.b[k] - hi]
@@ -262,10 +262,8 @@ def _load_nets(s: System, err) -> None:
         if m.open:
             if not m.net_path:
                 err(1, f"module {m.name} has no rules, so its weights must be given: use {m.name} = FILE.gn net FILE.json")
-            if m.prog.states:
-                err(1, f"open module {m.name}: states are not supported yet")
-            if any(isinstance(v.type, EnumT) for v in m.prog.outputs):
-                err(1, f"open module {m.name}: only bool/int outputs are supported (no clamp for enums yet)")
+            if any(isinstance(v.type, EnumT) for v in m.prog.outputs + m.prog.states):
+                err(1, f"open module {m.name}: only bool/int outputs and states are supported (no clamp for enums yet)")
         if not m.net_path:
             continue
         try:

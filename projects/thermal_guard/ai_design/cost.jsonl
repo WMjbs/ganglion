@@ -1,0 +1,4 @@
+{"run": "rules1", "if_else": {"bad": 0, "mean": 88.718, "min": 40, "max": 176, "bytes": 110}, "straight": {"bad": 0, "mean": 102.0, "min": 102, "max": 102, "bytes": 44}, "ruletab": {"bad": 0, "mean": 1189.0, "min": 1189, "max": 1189, "bytes": 56}, "ruletab_bytes": 244, "compiled_net": 43}
+{"run": "rules2", "if_else": {"bad": 0, "mean": 88.718, "min": 40, "max": 176, "bytes": 110}, "straight": {"bad": 0, "mean": 102.0, "min": 102, "max": 102, "bytes": 44}, "ruletab": {"bad": 0, "mean": 1189.0, "min": 1189, "max": 1189, "bytes": 56}, "ruletab_bytes": 244, "compiled_net": 43}
+{"run": "weights1", "weights": {"bad": 0, "mean": 3810.0, "min": 3810, "max": 3810, "bytes": 60}, "table_bytes": 716, "neurons": 25, "neurons_with_clamp": 29}
+{"run": "weights2", "weights": {"bad": 0, "mean": 2804.0, "min": 2804, "max": 2804, "bytes": 60}, "table_bytes": 564, "neurons": 14, "neurons_with_clamp": 18}

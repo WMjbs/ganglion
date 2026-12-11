@@ -1,0 +1,109 @@
+modules:
+  sense      compiled    5 neurons  exhaustive        301 cases    0.00s  PROVED  VERIFIED: matches the rules on all 301 cases
+  rise_watch compiled   20 neurons  symbolic   143,078,911,220 cases    2.98s  PROVED  VERIFIED (symbolic): no input among all 143078911220 cases makes the network differ from the rules - CP-SAT proof, 3.0s; 20 claims guessed from samples; every 'no input' confirmed by Z3 (56, 2.4s)
+  hold_watch compiled   17 neurons  symbolic   1,426,035,660 cases    2.68s  PROVED  VERIFIED (symbolic): no input among all 1426035660 cases makes the network differ from the rules - CP-SAT proof, 2.7s; 17 claims guessed from samples; every 'no input' confirmed by Z3 (56, 2.1s)
+  guard      compiled   28 neurons  exhaustive     48,160 cases    0.62s  PROVED  VERIFIED: matches the rules on all 48160 cases
+  heater     open       18 neurons  clamp       3,552,402 cases    0.00s  PROVED  outputs clamped to their declared types
+  wires: 14 checked, every source type fits its target (static)
+PROVED: system thermal_guard = its specification on every tick (144,508,547,743 module cases checked; the joint space is 506,585,193,065,532,000)
+asserts:
+  PROVED      s1_fault_off: !alarm || duty == 0
+              for these weights of heater; uses sense, heater, 75,395,104 cases, 31.14s
+  PROVED      s2_hot_off: reading < 290 || duty == 0
+              for these weights of heater; uses heater, 3,559,024 cases, 0.90s
+  PROVED      s3_target_off: target != 0 || duty == 0
+              for these weights of heater; uses heater, 3,558,584 cases, 1.00s
+  PROVED      s4_sensor_off: (reading >= 5 && reading <= 295) || duty == 0
+              for these weights of heater; uses heater, 3,559,024 cases, 0.86s
+
+
+modules: 5 proved equal to their rules, so the rules below are what the networks do
+closed loop: user, probe, plant; 184,636 reachable states, 18 free value combinations per tick (reset, user.pick, plant.inject); 81.5s
+  PROVED      t3_no_false_alarm: plant.mode != ok || !alarm
+              holds on every tick (184,636 reachable states x 18 free values); 0.96s
+  PROVED      t4_latched: !(prev(alarm) && !alarm) || reset
+              holds on every tick (184,636 reachable states x 18 free values); 1.04s
+  PROVED      t1_dead_heater: plant.mode == heater_dead ~> alarm || duty == 0 unless user.changed within 60
+              worst wait 22 counted tick(s) (limit 60); 185,011 reachable states with the monitor; 1.20s
+              a run with the worst wait:
+                t=0   reset=false, user.pick=pla, plant.inject=none | duty=10, alarm=false, code=none, user.last=off, plant.temp=20, plant.mode=ok
+                t=1   reset=false, user.pick=pla, plant.inject=none | duty=10, alarm=false, code=none, user.last=pla, plant.temp=30, plant.mode=ok
+                t=2   reset=false, user.pick=pla, plant.inject=none | duty=10, alarm=false, code=none, user.last=pla, plant.temp=40, plant.mode=ok
+                t=3   reset=false, user.pick=pla, plant.inject=none | duty=10, alarm=false, code=none, user.last=pla, plant.temp=50, plant.mode=ok
+                t=4   reset=false, user.pick=pla, plant.inject=none | duty=10, alarm=false, code=none, user.last=pla, plant.temp=59, plant.mode=ok
+                t=5   reset=false, user.pick=pla, plant.inject=none | duty=10, alarm=false, code=none, user.last=pla, plant.temp=68, plant.mode=ok
+                t=6   reset=false, user.pick=pla, plant.inject=none | duty=10, alarm=false, code=none, user.last=pla, plant.temp=77, plant.mode=ok
+                t=7   reset=false, user.pick=pla, plant.inject=none | duty=10, alarm=false, code=none, user.last=pla, plant.temp=85, plant.mode=ok
+                t=8   reset=false, user.pick=pla, plant.inject=none | duty=10, alarm=false, code=none, user.last=pla, plant.temp=93, plant.mode=ok
+                t=9   reset=false, user.pick=pla, plant.inject=none | duty=10, alarm=false, code=none, user.last=pla, plant.temp=101, plant.mode=ok
+                t=10  reset=false, user.pick=pla, plant.inject=none | duty=10, alarm=false, code=none, user.last=pla, plant.temp=108, plant.mode=ok
+                t=11  reset=false, user.pick=pla, plant.inject=none | duty=10, alarm=false, code=none, user.last=pla, plant.temp=115, plant.mode=ok
+                t=12  reset=false, user.pick=pla, plant.inject=none | duty=10, alarm=false, code=none, user.last=pla, plant.temp=122, plant.mode=ok
+                t=13  reset=false, user.pick=pla, plant.inject=none | duty=10, alarm=false, code=none, user.last=pla, plant.temp=128, plant.mode=ok
+                t=14  reset=false, user.pick=pla, plant.inject=none | duty=10, alarm=false, code=none, user.last=pla, plant.temp=134, plant.mode=ok
+                t=15  reset=false, user.pick=pla, plant.inject=none | duty=10, alarm=false, code=none, user.last=pla, plant.temp=140, plant.mode=ok
+                t=16  reset=false, user.pick=off, plant.inject=none | duty=0, alarm=false, code=none, user.last=pla, plant.temp=146, plant.mode=ok
+                t=17  reset=false, user.pick=pla, plant.inject=none | duty=10, alarm=false, code=none, user.last=off, plant.temp=141, plant.mode=ok
+                t=18  reset=false, user.pick=pla, plant.inject=none | duty=10, alarm=false, code=none, user.last=pla, plant.temp=147, plant.mode=ok
+                t=19  reset=false, user.pick=pla, plant.inject=none | duty=10, alarm=false, code=none, user.last=pla, plant.temp=152, plant.mode=ok
+                t=20  reset=false, user.pick=pla, plant.inject=none | duty=10, alarm=false, code=none, user.last=pla, plant.temp=157, plant.mode=ok
+                t=21  reset=false, user.pick=pla, plant.inject=none | duty=10, alarm=false, code=none, user.last=pla, plant.temp=162, plant.mode=ok
+                t=22  reset=false, user.pick=pla, plant.inject=none | duty=10, alarm=false, code=none, user.last=pla, plant.temp=167, plant.mode=ok
+                t=23  reset=false, user.pick=pla, plant.inject=none | duty=10, alarm=false, code=none, user.last=pla, plant.temp=172, plant.mode=ok
+                t=24  reset=false, user.pick=pla, plant.inject=none | duty=10, alarm=false, code=none, user.last=pla, plant.temp=176, plant.mode=ok
+                t=25  reset=false, user.pick=pla, plant.inject=none | duty=10, alarm=false, code=none, user.last=pla, plant.temp=180, plant.mode=ok
+                t=26  reset=false, user.pick=pla, plant.inject=none | duty=10, alarm=false, code=none, user.last=pla, plant.temp=184, plant.mode=ok
+                t=27  reset=false, user.pick=pla, plant.inject=none | duty=10, alarm=false, code=none, user.last=pla, plant.temp=188, plant.mode=ok
+                t=28  reset=false, user.pick=pla, plant.inject=none | duty=10, alarm=false, code=none, user.last=pla, plant.temp=192, plant.mode=ok
+                t=29  reset=false, user.pick=pla, plant.inject=none | duty=10, alarm=false, code=none, user.last=pla, plant.temp=196, plant.mode=ok
+                t=30  reset=false, user.pick=petg, plant.inject=none | duty=10, alarm=false, code=none, user.last=pla, plant.temp=199, plant.mode=ok
+                t=31  reset=false, user.pick=petg, plant.inject=none | duty=10, alarm=false, code=none, user.last=petg, plant.temp=202, plant.mode=ok
+                t=32  reset=false, user.pick=petg, plant.inject=none | duty=10, alarm=false, code=none, user.last=petg, plant.temp=205, plant.mode=ok
+                t=33  reset=false, user.pick=petg, plant.inject=none | duty=10, alarm=false, code=none, user.last=petg, plant.temp=208, plant.mode=ok
+                t=34  reset=false, user.pick=pla, plant.inject=heater_dead | duty=0, alarm=false, code=none, user.last=petg, plant.temp=211, plant.mode=ok
+                t=35  reset=false, user.pick=pla, plant.inject=none | duty=3, alarm=false, code=none, user.last=pla, plant.temp=204, plant.mode=heater_dead
+                t=36  reset=false, user.pick=pla, plant.inject=none | duty=10, alarm=false, code=none, user.last=pla, plant.temp=197, plant.mode=heater_dead
+                t=37  reset=false, user.pick=pla, plant.inject=none | duty=10, alarm=false, code=none, user.last=pla, plant.temp=190, plant.mode=heater_dead
+                t=38  reset=false, user.pick=pla, plant.inject=none | duty=10, alarm=false, code=none, user.last=pla, plant.temp=184, plant.mode=heater_dead
+                t=39  reset=false, user.pick=pla, plant.inject=none | duty=10, alarm=false, code=none, user.last=pla, plant.temp=178, plant.mode=heater_dead
+                t=40  reset=false, user.pick=pla, plant.inject=none | duty=10, alarm=false, code=none, user.last=pla, plant.temp=172, plant.mode=heater_dead
+                t=41  reset=false, user.pick=pla, plant.inject=none | duty=10, alarm=false, code=none, user.last=pla, plant.temp=166, plant.mode=heater_dead
+                t=42  reset=false, user.pick=pla, plant.inject=none | duty=10, alarm=false, code=none, user.last=pla, plant.temp=161, plant.mode=heater_dead
+                t=43  reset=false, user.pick=pla, plant.inject=none | duty=10, alarm=false, code=none, user.last=pla, plant.temp=156, plant.mode=heater_dead
+                t=44  reset=false, user.pick=pla, plant.inject=none | duty=10, alarm=false, code=none, user.last=pla, plant.temp=151, plant.mode=heater_dead
+                t=45  reset=false, user.pick=pla, plant.inject=none | duty=10, alarm=false, code=none, user.last=pla, plant.temp=146, plant.mode=heater_dead
+                t=46  reset=false, user.pick=pla, plant.inject=none | duty=10, alarm=false, code=none, user.last=pla, plant.temp=141, plant.mode=heater_dead
+                t=47  reset=false, user.pick=pla, plant.inject=none | duty=10, alarm=false, code=none, user.last=pla, plant.temp=137, plant.mode=heater_dead
+                t=48  reset=false, user.pick=pla, plant.inject=none | duty=10, alarm=false, code=none, user.last=pla, plant.temp=133, plant.mode=heater_dead
+                t=49  reset=false, user.pick=pla, plant.inject=none | duty=10, alarm=false, code=none, user.last=pla, plant.temp=129, plant.mode=heater_dead
+                t=50  reset=false, user.pick=pla, plant.inject=none | duty=10, alarm=false, code=none, user.last=pla, plant.temp=125, plant.mode=heater_dead
+                t=51  reset=false, user.pick=pla, plant.inject=none | duty=10, alarm=false, code=none, user.last=pla, plant.temp=121, plant.mode=heater_dead
+                t=52  reset=false, user.pick=pla, plant.inject=none | duty=10, alarm=false, code=none, user.last=pla, plant.temp=117, plant.mode=heater_dead
+                t=53  reset=false, user.pick=pla, plant.inject=none | duty=10, alarm=false, code=none, user.last=pla, plant.temp=114, plant.mode=heater_dead
+                t=54  reset=false, user.pick=pla, plant.inject=none | duty=10, alarm=false, code=none, user.last=pla, plant.temp=111, plant.mode=heater_dead
+                t=55  reset=false, user.pick=pla, plant.inject=none | duty=10, alarm=false, code=none, user.last=pla, plant.temp=108, plant.mode=heater_dead
+                t=56  reset=false, user.pick=pla, plant.inject=none | duty=10, alarm=false, code=none, user.last=pla, plant.temp=105, plant.mode=heater_dead
+  PROVED      t2_probe_off: plant.mode == probe_off ~> alarm || duty == 0 unless user.changed within 60
+              worst wait 20 counted tick(s) (limit 60); 184,638 reachable states with the monitor; 1.15s
+              a run with the worst wait:
+                t=0   reset=false, user.pick=pla, plant.inject=probe_off | duty=10, alarm=false, code=none, user.last=off, plant.temp=20, plant.mode=ok
+                t=1   reset=false, user.pick=pla, plant.inject=none | duty=10, alarm=false, code=none, user.last=pla, plant.temp=30, plant.mode=probe_off
+                t=2   reset=false, user.pick=pla, plant.inject=none | duty=10, alarm=false, code=none, user.last=pla, plant.temp=40, plant.mode=probe_off
+                t=3   reset=false, user.pick=pla, plant.inject=none | duty=10, alarm=false, code=none, user.last=pla, plant.temp=50, plant.mode=probe_off
+                t=4   reset=false, user.pick=pla, plant.inject=none | duty=10, alarm=false, code=none, user.last=pla, plant.temp=59, plant.mode=probe_off
+                t=5   reset=false, user.pick=pla, plant.inject=none | duty=10, alarm=false, code=none, user.last=pla, plant.temp=68, plant.mode=probe_off
+                t=6   reset=false, user.pick=pla, plant.inject=none | duty=10, alarm=false, code=none, user.last=pla, plant.temp=77, plant.mode=probe_off
+                t=7   reset=false, user.pick=pla, plant.inject=none | duty=10, alarm=false, code=none, user.last=pla, plant.temp=85, plant.mode=probe_off
+                t=8   reset=false, user.pick=pla, plant.inject=none | duty=10, alarm=false, code=none, user.last=pla, plant.temp=93, plant.mode=probe_off
+                t=9   reset=false, user.pick=pla, plant.inject=none | duty=10, alarm=false, code=none, user.last=pla, plant.temp=101, plant.mode=probe_off
+                t=10  reset=false, user.pick=pla, plant.inject=none | duty=10, alarm=false, code=none, user.last=pla, plant.temp=108, plant.mode=probe_off
+                t=11  reset=false, user.pick=pla, plant.inject=none | duty=10, alarm=false, code=none, user.last=pla, plant.temp=115, plant.mode=probe_off
+                t=12  reset=false, user.pick=pla, plant.inject=none | duty=10, alarm=false, code=none, user.last=pla, plant.temp=122, plant.mode=probe_off
+                t=13  reset=false, user.pick=pla, plant.inject=none | duty=10, alarm=false, code=none, user.last=pla, plant.temp=128, plant.mode=probe_off
+                t=14  reset=false, user.pick=pla, plant.inject=none | duty=10, alarm=false, code=none, user.last=pla, plant.temp=134, plant.mode=probe_off
+                t=15  reset=false, user.pick=pla, plant.inject=none | duty=10, alarm=false, code=none, user.last=pla, plant.temp=140, plant.mode=probe_off
+                t=16  reset=false, user.pick=pla, plant.inject=none | duty=10, alarm=false, code=none, user.last=pla, plant.temp=146, plant.mode=probe_off
+                t=17  reset=false, user.pick=pla, plant.inject=none | duty=10, alarm=false, code=none, user.last=pla, plant.temp=151, plant.mode=probe_off
+                t=18  reset=false, user.pick=pla, plant.inject=none | duty=10, alarm=false, code=none, user.last=pla, plant.temp=156, plant.mode=probe_off
+                t=19  reset=false, user.pick=pla, plant.inject=none | duty=10, alarm=false, code=none, user.last=pla, plant.temp=161, plant.mode=probe_off
+                t=20  reset=false, user.pick=pla, plant.inject=none | duty=10, alarm=false, code=none, user.last=pla, plant.temp=166, plant.mode=probe_off

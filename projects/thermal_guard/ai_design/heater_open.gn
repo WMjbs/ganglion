@@ -1,0 +1,8 @@
+// R6 히터 출력: 인터페이스만. 제어 법칙은 설계자(AI)가 정한다.
+ganglion heater
+
+input  reading : int[0..300]
+input  target  : int[0..280]
+input  alarm   : bool
+state  mem     : int[0..20] = 0
+output duty    : int[0..10]

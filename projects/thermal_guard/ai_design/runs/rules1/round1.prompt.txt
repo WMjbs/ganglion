@@ -1,0 +1,537 @@
+# Design task: the heater output module of a hotend thermal guard
+
+A 3D printer hotend has a heater cartridge (power `duty`, 0..10 PWM steps) and a thermistor (`reading`, deg C).
+The thermal guard is a small system of modules written in Ganglion, a language for proved control logic.
+Every module except one is done and proved.  **You design the missing one: `heater`, the control law that
+turns the measured temperature and the target into heater power.**
+
+## Requirements (fixed by the humans; R1-R5 and R7 are already implemented by the other modules shown below)
+
+Units: 1 tick = 1 s; temperatures are whole deg C. `target` is 0 (off) or 150..280 (the user may change it on any tick).
+
+- R1 sensor fault: `reading < 5` or `reading > 295` -> fault (module sense, guard).
+- R2 overtemperature: `reading >= 290` -> fault (sense, guard).
+- R3 heating watch: while heating more than 10 deg below target (`target > 0`, `reading < target - 10`), the
+  temperature must rise at least 2 deg above a base point within 20 ticks, else fault `no_rise` (rise_watch).
+- R4 holding watch: once the target was reached (`reading >= target - 3`), 30 ticks in a row below
+  `target - 15` -> fault `runaway` (hold_watch).
+- R5 faults latch until reset (guard).  R7 `alarm` = a fault is latched (guard).
+- **R6 heater output (yours)**: `duty = 0` whenever `alarm` is true or `target = 0`.  Otherwise heat so that the
+  hotend reaches the target and holds it, *without ever tripping R3 or R4 on a healthy hotend*, and never
+  heat at or above `reading >= 290`.  How you control (bang-bang, proportional, integral, ...) is your design.
+
+## Interface (fixed)
+
+```
+
+input  reading : int[0..300]
+input  target  : int[0..280]
+input  alarm   : bool
+state  mem     : int[0..20] = 0
+output duty    : int[0..10]
+```
+`mem` is a state you may use for anything (it starts at 0, holds 0..20); you may also ignore it.
+
+## How your design is accepted (all must be PROVED; nothing is sampled)
+
+1. System asserts, every tick, for every value of the module inputs and of every state in its declared range
+   (including `mem`, whatever its value):
+   s1 `!alarm || duty == 0`, s2 `reading < 290 || duty == 0`, s3 `target != 0 || duty == 0`,
+   s4 `(reading >= 5 && reading <= 295) || duty == 0`.
+2. Closed loop (`loop.gnv`): the system runs against a user, a thermistor and a thermal plant model
+   (`temp += duty - (temp - 20) / 25`, floor division; at duty 10 the equilibrium is about 270 deg), with faults
+   injected at any tick.  Every reachable state is searched exhaustively:
+   - t3 no false alarm: with no fault injected, `alarm` never becomes true;
+   - t4 latched: alarm never clears without reset;
+   - t1 dead heater: after the heater dies, alarm or duty 0 within 60 ticks (unless the user changes the target);
+   - t2 probe off (reads 25): alarm or duty 0 within 60 ticks (unless the user changes the target).
+
+## The rest of the system (for reference; do not change it)
+
+=== guard_system.gns ===
+```
+// Thermal guard: 핫엔드 열 보호 (REQUIREMENTS.md)
+system thermal_guard
+
+use sense
+use rise_watch
+use hold_watch
+use guard
+use heater
+
+input reading : int[0..300]
+input target  : int[0..280]
+input reset   : bool
+
+wire reading -> sense.reading
+wire reading -> rise_watch.reading
+wire target  -> rise_watch.target
+wire reading -> hold_watch.reading
+wire target  -> hold_watch.target
+wire sense.sensor_bad   -> guard.sensor_bad
+wire sense.hot          -> guard.hot
+wire rise_watch.no_rise -> guard.no_rise
+wire hold_watch.runaway -> guard.runaway
+wire reset              -> guard.reset
+wire reading            -> guard.reading
+wire reading     -> heater.reading
+wire target      -> heater.target
+wire guard.alarm -> heater.alarm
+
+output duty  = heater.duty
+output alarm = guard.alarm
+output code  = guard.code
+
+assert s1_fault_off:  !alarm || duty == 0
+assert s2_hot_off:    reading < 290 || duty == 0
+assert s3_target_off: target != 0 || duty == 0
+assert s4_sensor_off: (reading >= 5 && reading <= 295) || duty == 0
+```
+
+=== sense.gn ===
+```
+// R1 센서 고장, R2 최고 온도
+ganglion sense
+
+input  reading    : int[0..300]
+output sensor_bad : bool
+output hot        : bool
+
+rule reading < 5 || reading > 295 -> sensor_bad = true
+rule reading >= 290               -> hot = true
+```
+
+=== rise_watch.gn ===
+```
+// R3 가열 감시: 목표보다 10도 넘게 낮으면 20틱 안에 기준점보다 2도 이상 올라야 한다
+ganglion rise_watch
+
+input  reading     : int[0..300]
+input  target      : int[0..280]
+state  last_target : int[0..280] = 0
+state  base        : int[0..300] = 0     // 기준점 온도
+state  timer       : int[0..19] = 0      // 기준점 이후 오르지 않은 틱 수
+output no_rise     : bool
+
+rule target != last_target     -> last_target = target, base = reading, timer = 0
+rule target == 0               -> base = reading, timer = 0
+rule target - reading <= 10    -> base = reading, timer = 0      // 가열 감시 밖
+rule reading - base >= 2       -> base = reading, timer = 0      // 올랐다: 기준점을 새로 잡는다
+rule timer >= 19               -> no_rise = true                 // 이번 틱이 20번째
+else                           -> timer = timer + 1
+```
+
+=== hold_watch.gn ===
+```
+// R4 유지 감시: 목표에 도달한 뒤 target-15 밑이 30틱 연속이면 폭주
+ganglion hold_watch
+
+input  reading     : int[0..300]
+input  target      : int[0..280]
+state  last_target : int[0..280] = 0
+state  reached     : bool = false
+state  low         : int[0..29] = 0
+output runaway     : bool
+
+rule target != last_target                       -> last_target = target, reached = false, low = 0
+rule target == 0                                 -> reached = false, low = 0
+rule reading - target >= -3                      -> reached = true, low = 0
+rule reached && target - reading >= 16 && low >= 29 -> runaway = true
+rule reached && target - reading >= 16           -> low = low + 1
+else                                             -> low = 0
+```
+
+=== guard.gn ===
+```
+// R5 고장 잠금, R7 알림.  먼저 난 고장이 유지되고, 리셋 조건에서만 풀린다.
+ganglion guard
+
+input  sensor_bad : bool
+input  hot        : bool
+input  no_rise    : bool
+input  runaway    : bool
+input  reset      : bool
+input  reading    : int[0..300]
+state  fault      : {none, sensor, overheat, no_rise, runaway} = none
+output code       : {none, sensor, overheat, no_rise, runaway} = none
+output alarm      : bool
+
+rule sensor_bad                              -> fault = sensor,   code = sensor,   alarm = true
+rule hot                                     -> fault = overheat, code = overheat, alarm = true
+rule fault != none && reset && reading < 50  -> fault = none
+rule fault == sensor                         -> code = sensor,   alarm = true
+rule fault == overheat                       -> code = overheat, alarm = true
+rule fault == no_rise                        -> code = no_rise,  alarm = true
+rule fault == runaway                        -> code = runaway,  alarm = true
+rule no_rise                                 -> fault = no_rise, code = no_rise, alarm = true
+rule runaway                                 -> fault = runaway, code = runaway, alarm = true
+```
+
+=== loop.gnv ===
+```
+// 닫힌 고리: 사용자, 서미스터, 열 모델 + 고장 주입
+check guard_system.gns
+
+env user
+env probe
+env plant
+
+wire user.target  -> target
+wire plant.temp   -> probe.temp
+wire plant.mode   -> probe.mode
+wire probe.reading -> reading
+wire duty         -> plant.duty
+// free every tick: user.pick, reset, plant.inject
+
+// T3 오경보 없음: 고장을 주입하지 않으면 알람은 울리지 않는다
+always t3_no_false_alarm: plant.mode != ok || !alarm
+
+// T4 잠금: 알람은 리셋 없이 꺼지지 않는다
+always t4_latched: !(prev(alarm) && !alarm) || reset
+
+// T1 히터 고장: 가열이 필요한데 오르지 않으면 히터를 끈다(알람).  사용자가 목표를 바꾼 틱은 시계를 다시 건다.
+respond t1_dead_heater: plant.mode == heater_dead ~> alarm || duty == 0 unless user.changed within 60
+
+// T2 서미스터 빠짐: 히터를 끈다
+respond t2_probe_off: plant.mode == probe_off ~> alarm || duty == 0 unless user.changed within 60
+```
+
+=== user.gn ===
+```
+// 사용자: 매 틱 목표를 끄기 / PLA(200) / PETG(240) 중 하나로 바꿀 수 있다
+ganglion user
+
+input  pick    : {off, pla, petg}
+state  last    : {off, pla, petg} = off
+output target  : int[0..280]
+output changed : bool
+
+rule pick == pla  && last != pla  -> target = 200, changed = true, last = pla
+rule pick == petg && last != petg -> target = 240, changed = true, last = petg
+rule pick == off  && last != off  -> target = 0,   changed = true, last = off
+rule pick == pla                  -> target = 200
+rule pick == petg                 -> target = 240
+```
+
+=== probe.gn ===
+```
+// 서미스터: 정상이면 블록 온도, 빠지면 실온 근처(25도)를 읽는다
+ganglion probe
+
+input  temp    : int[20..300]
+input  mode    : {ok, heater_dead, probe_off}
+output reading : int[0..300]
+
+rule mode == probe_off -> reading = 25
+else                   -> reading = temp
+```
+
+=== plant.gn ===
+```
+// 핫엔드 열 모델: 온도 += 출력 - (온도 - 20) / 25.  출력 10에서 평형은 약 270도.
+// 아무 틱에나 고장이 생길 수 있다(inject).  고장은 되돌아가지 않는다.
+ganglion plant
+
+input  duty   : int[0..10]
+input  inject : {none, heater_dead, probe_off}
+state  temp   : int[20..300] = 20
+state  mode   : {ok, heater_dead, probe_off} = ok
+
+rule mode == ok && inject == heater_dead -> mode = heater_dead, temp = temp - (temp - 20) / 25
+rule mode == ok && inject == probe_off   -> mode = probe_off,   temp = temp + duty - (temp - 20) / 25
+rule mode == heater_dead                 -> temp = temp - (temp - 20) / 25
+else                                     -> temp = temp + duty - (temp - 20) / 25
+```
+
+
+## What to answer: the module as Ganglion rules
+
+Answer with ONLY the complete `heater` .gn file (the interface above, unchanged, then your rules), in one ```gn block.  The language reference follows.
+
+# Ganglion 명세 v0.1 (2026-12-09)
+
+이 문서는 **지금 무엇이 규칙인가**만 적는다. 설계 이유와 실험 기록은 [design.md](design.md)에 있다.
+대상 독자:
+- `.gn` 규칙을 쓰는 사람·AI
+- 망을 직접 만들어 검증받으려는 사람
+- 망 실행기를 구현하는 사람
+
+규범의 근거는 코드다. 이 문서와 코드가 다르면 코드가 기준이고, 이 문서를 고친다.
+
+| 대상 | 기준이 되는 코드 |
+|---|---|
+| 언어 | [parser.py](../ganglion/parser.py) |
+| 의미 | [interp.py](../ganglion/interp.py) |
+| 인코딩 | [codec.py](../ganglion/codec.py) |
+| 망 형식 | [network.py](../ganglion/network.py) |
+| 검증 | [verify.py](../ganglion/verify.py), [symbolic.py](../ganglion/symbolic.py), [cutpoint.py](../ganglion/cutpoint.py), [crosscheck.py](../ganglion/crosscheck.py) |
+
+---
+
+## 1. 전체 그림
+
+```
+.gn 프로그램 ──컴파일──▶ 정수 ReLU 망 (JSON) ──검증──▶ 증명됨 / 반례 / 모름
+     │                                           ▲
+     └──────── 참조 인터프리터 (정답 기준) ────────┘
+```
+- **프로그램**은 한 스텝을 정의한다: (입력, 현재 상태) → (출력, 다음 상태).
+- **망**은 같은 일을 정수 행렬곱과 ReLU로 한다.
+- **올바른 망**이란, 선언된 모든 (입력, 상태)에 대해 출력 벡터가 인터프리터가 만든 벡터와 **정확히 같은** 망이다(§3.4).
+  한 스텝이 모두 맞으면 귀납법으로 몇 스텝을 돌려도 맞다.
+
+---
+
+## 2. 규칙 언어 `.gn`
+
+### 2.1 어휘
+- 이름: `[A-Za-z_][A-Za-z0-9_]*`. 정수: 십진수(음수는 `-` 연산자로 쓴다).
+- 키워드: `ganglion input state output rule else bool int true false`.
+- 주석: `// 줄 끝까지`, `/* ... */`. 줄바꿈은 의미가 없다.
+- 연산자: `-> .. == != <= >= < > && || ! = : , [ ] { } ( ) + - * /`.
+
+### 2.2 문법
+```
+program  := "ganglion" IDENT decl* rule* else?
+decl     := ("input" | "state" | "output") IDENT ":" type ("=" value)?
+type     := "bool" | "int" "[" INT ".." INT "]" | "{" IDENT ("," IDENT)* "}"
+rule     := "rule" expr "->" assigns
+else     := "else" "->" assigns
+assigns  := IDENT "=" rhs ("," IDENT "=" rhs)*
+rhs      := "true" | "false" | lin
+expr     := and ("||" and)*
+and      := unary ("&&" unary)*
+unary    := "!" unary | "(" expr ")" | lin CMP rhs | IDENT
+lin      := ("-" | "+")? term (("+" | "-") term)*
+term     := factor (("*" factor) | ("/" INT))*
+factor   := INT | IDENT | "(" lin ")"
+value    := "true" | "false" | "-"? INT | IDENT
+CMP      := "==" | "!=" | "<" | "<=" | ">" | ">="
+```
+선언이 규칙보다 먼저 오고, `else`는 있으면 맨 끝이다. 우선순위는 `!` > `&&` > `||`이다.
+`(`는 먼저 조건으로 읽어 본 뒤, 뒤에 산술·비교 연산자가 오면 산술식으로 다시 읽는다.
+
+### 2.3 타입과 선언
+| 타입 | 값 | 망에서의 단위 |
+|---|---|---|
+| `bool` | `true`, `false` | 1개, 0/1 |
+| `int[lo..hi]` | lo 이상 hi 이하의 정수 (lo ≤ hi) | 1개, 정수 그대로 |
+| `{a, b, c}` | 나열한 이름 중 하나 (중복 불가) | 값마다 1개, 원-핫 |
+
+- `input`: 매 스텝 밖에서 주어진다. 기본값을 쓸 수 없다.
+- `state`: 스텝 사이에 유지된다. 기본값은 첫 스텝의 값이다.
+- `output`: 매 스텝 만들어진다. 기본값은 규칙이 대입하지 않았을 때의 값이다.
+- 기본값을 생략하면 `false`, `lo`, 나열의 첫 값이다. 이름은 한 번만 선언한다. 출력이나 상태가 하나 이상 있어야 한다.
+
+### 2.4 조건
+- `IDENT` (bool 변수), `!e`, `e && e`, `e || e`, `(e)`.
+- `x == v`, `x != v`: bool은 `true/false`, 나열은 그 값 중 하나와 비교한다(나열과 bool에는 `==`, `!=`만 쓴다).
+- **산술 비교** `lin CMP lin`: int 변수만 읽는다(입력과 상태; 조건은 출력을 읽을 수 없다).
+  - 양변을 옮겨 `Σ cᵢ·tᵢ ≥ k`, `== k`, `!= k` 꼴로 정규화한다. 계수의 최대공약수로 나누고, `≥`는 올림한다.
+  - 항이 변수 하나만 남으면 `x op k`로 바꾼다.
+  - **오류인 경우**: 변수가 남지 않는 비교(항상 참이거나 항상 거짓), 어떤 정수로도 같아질 수 없는 `==`.
+
+### 2.5 산술식
+항 `tᵢ`는 다음 중 하나다.
+- **변수**: int 입력·상태.
+- **곱**: `x*y`, `x*y*z`, …, 그리고 같은 변수의 반복(`x*x`). 변수끼리만 곱할 수 있다.
+  합이나 나눗셈을 곱하는 것은 오류다(`a*(b + c)`, `a*(b / 2)`).
+- **내림 나눗셈**: `(식) / d`, d는 양의 정수 상수다. 값은 ⌊식 / d⌋(수학적 내림, 음수도 −∞ 쪽)이다.
+  - 왼쪽부터 계산하므로 `3*a/2` = ⌊3a/2⌋이다.
+  - 올림은 `(식 + d − 1) / d`로 쓴다.
+  - 나눗셈 안에 곱과 나눗셈을 넣을 수 있다.
+
+상수 계수 `3*x`, 상수 덧셈·뺄셈, 괄호를 쓸 수 있다.
+bool과 나열은 산술에 쓸 수 없고, 산술식은 `true/false`와 비교할 수 없다.
+
+### 2.6 대입
+- bool 대상에는 `true/false`를, 나열 대상에는 그 값 중 하나를 대입한다.
+- int 대상에는 정수 상수(선언 범위 안)나 산술식을 대입한다. 산술식의 결과는 **선언 범위 끝으로 잘린다(포화)**.
+- 입력에는 대입할 수 없다. 한 규칙 안에서 같은 대상을 두 번 대입할 수 없다.
+
+### 2.7 한 스텝의 의미
+1. 환경 = 입력 ∪ 현재 상태.
+2. 규칙을 위에서부터 보며 **조건이 처음 참인 규칙 하나**를 고른다. `else`는 항상 참이다. 아무것도 참이 아니면 대입 없음.
+3. 출력 = 고른 규칙이 대입한 값, 없으면 **기본값**.
+4. 다음 상태 = 고른 규칙이 대입한 값, 없으면 **현재 값 유지**.
+5. 모든 식은 환경(이번 스텝의 입력과 현재 상태)으로 계산한다. 같은 규칙 안의 다른 대입 결과를 읽지 않는다.
+
+모든 계산은 제한 없는 정수로 한다(넘침 없음). 포화는 대입할 때 한 번만 일어난다.
+
+---
+
+## 3. 망
+
+### 3.1 모양
+정수 가중치의 순방향 망이다. 층 l마다 정수 행렬 Wₗ, 정수 벡터 bₗ, 활성 여부가 있다.
+```
+h₀ = 입력 벡터,   hₗ₊₁ = ReLU(Wₗ hₗ + bₗ)   (relu: true)
+                  hₗ₊₁ = Wₗ hₗ + bₗ         (relu: false, 마지막 층만)
+```
+마지막 층은 반드시 선형(`relu: false`)이다. 모든 연산은 정확한 정수 연산이다.
+
+### 3.2 입출력 벡터 (codec)
+- **입력 벡터** = 입력(선언 순서), 그다음 상태(선언 순서).
+- **출력 벡터** = 출력(선언 순서), 그다음 다음 상태(선언 순서).
+- 단위의 이름(label):
+  - bool·int는 변수 이름이다.
+  - 나열은 `이름=값`이 값마다 하나씩 붙는다.
+  - 출력 쪽의 다음 상태에는 `'`가 붙는다(`n'`, `mode=run'`).
+
+### 3.3 JSON 형식 (`ganglion-net/0.1`)
+```json
+{
+  "format": "ganglion-net/0.1",
+  "inputs":  ["a", "b", "mode=idle", "mode=run"],
+  "outputs": ["o", "mode=idle'", "mode=run'"],
+  "layers": [
+    {"W": [[1, -1, 0, 0], ...], "b": [0, ...], "relu": true},
+    {"W": [...], "b": [...], "relu": false}
+  ],
+  "claims": {"digest": "…16 hex…", "items": [ ... ]}
+}
+```
+- `W`는 행 = 이 층의 단위, 열 = 앞 층의 단위다. 모든 값은 JSON 정수여야 한다(실수, bool 불가).
+- `inputs`/`outputs`는 프로그램의 단위 이름과 순서가 정확히 같아야 검증된다.
+- `claims`는 선택이다(§4).
+
+### 3.4 정확성
+망이 프로그램에 대해 **올바르다** = 선언된 모든 (입력, 상태)에 대해, 망의 출력 벡터가 §2.7로 계산한 (출력, 다음 상태)의 인코딩과 단위마다 같다.
+- bool 단위는 정확히 0/1이고, 나열은 정확히 원-핫이며, int는 그 값 자체다.
+- 반올림이나 문턱 해석은 없다. 예를 들어 0.9를 1로 보지 않는다.
+
+### 3.5 실행기에 대한 주의
+- 컴파일러가 만든 망은 모든 곱 `w·x`가 2⁶⁰ 이하가 되도록 만든다(`MAX_MAGNITUDE`). 그래서 int64 누산기로 실행할 수 있다.
+  - 이 사실은 표본 입력으로 시험한다(`test_claims_hold_and_magnitudes_fit_on_samples`). **증명하지는 않는다.**
+- 손으로 만든 망에는 이 보장이 없다. 실행기는 넘침이 없는 정수 폭을 써야 한다.
+- 32비트 MCU용 비트폭 제한은 아직 없다(design.md §6).
+
+---
+
+## 4. 보조정리 (claims)
+
+컴파일러가 은닉 단위에 대해 붙이는 주장이다. 검증기는 **증명한 뒤에만** 쓰고, 증명하지 못하면 버린다.
+그래서 주장은 증명을 쪼갤 뿐이고, 틀린 주장이 결과를 틀리게 만들 수는 없다.
+
+### 4.1 형식
+`items`는 아래 객체의 목록이다. `layer`는 0부터 세는 층 번호이고, 그 층의 **ReLU 출력**을 말한다.
+
+| kind | 필드 | 뜻 |
+|---|---|---|
+| `range` | `layer, unit, lo, hi` | 그 단위의 출력이 모든 입력에서 [lo, hi] 안에 있다 |
+| `term` | `layer, coef, const, term` | Σ w·h[j] + const = 프로그램의 항 `term`의 값 |
+| `bit` | `layer, coef, const, term, lo, k` (+ `times`) | Σ w·h[j] + const = (term − lo)의 k번째 비트. `times`가 있으면 그 비트 × `times` 항 |
+
+- `coef`는 `[[단위 번호, 계수], ...]`이다.
+- **항 키**(`term`, `times`)는 JSON으로 이렇게 쓴다.
+  - 변수: `"x"`
+  - 곱: `["*", "x", "y", ...]` (이름은 정렬)
+  - 나눗셈 ⌊(Σ c·t + k) / d⌋: `["/", [[항, c], ...], k, d]`
+- 비트는 (term − lo) ≥ 0일 때 이진 표현의 k번째 자리다. k가 자릿수를 넘으면 0이다.
+
+### 4.2 해시
+`digest`는 모든 층의 (W, b, relu, 모양)으로 만든 SHA-256의 앞 16자리다(`Network.digest`).
+가중치가 하나라도 바뀌면 해시가 달라지고, 주장 전체를 무시한다. 손으로 고치거나 shrink한 망이 이 경우다.
+이런 망에는 검증기가 주장을 추측해 붙인다(§6.2). 추측한 주장도 똑같이 증명한 뒤에만 쓴다.
+모르는 kind, 범위 밖 번호, 형식이 틀린 항목은 버린다.
+
+---
+
+## 5. 컴파일
+
+- `compile`(최적화 컴파일러, 기본)과 `compile --plain`(기존 컴파일러)이 있다. 둘 다 §3.4의 의미로 **올바른 망을 만드는 것이 목표**이고, 그 보장은 검증(§6)이 한다.
+- 최적화 컴파일러는 곱·나눗셈 항을 새 입력으로 떼어 낸다. 그 값은 기존 컴파일러의 앞단 망이 계산하고, 두 망을 합친다(design.md §3.6).
+- **한도**: 이 한도를 넘으면 컴파일 오류(`CompileError`)이고, 틀린 망을 내지는 않는다.
+  - 계단 방식 곱은 가장 좁은 인수의 범위가 1,000 이하일 때만 쓴다. 넘으면 비트 방식만 쓴다.
+  - 비트 방식에는 범위 한도가 없다.
+- 결과 망의 크기는 `뉴런 수`(ReLU 단위 수), 층 수, 0이 아닌 가중치 수, 최대 |w|로 보고한다.
+
+---
+
+## 6. 검증
+
+`verify`의 결과는 셋 중 하나다.
+
+| 결과 | 뜻 |
+|---|---|
+| **증명됨** (`VERIFIED`) | 선언된 모든 (입력, 상태)에서 §3.4가 성립한다 |
+| **반례** | 성립하지 않는 (입력, 상태)를 하나 이상 찾았다. 반례는 망을 직접 실행해 다시 확인한 것만 보고한다 |
+| **모름** | 시간 안에 어느 쪽도 정하지 못했다. 증명이 아니다 |
+
+### 6.1 전수 검증
+- 경우의 수(모든 입력·상태 값의 곱)가 `--limit`(기본 10⁶) 이하이면 **모든 경우**를 실행해 비교한다.
+- 한도를 넘는데 기호적 검증을 쓰지 않으면 표본만 비교한다. 이 결과는 **증명이 아니고**, 보고서에 표본임이 표시된다.
+- CLI의 `verify`는 한도를 넘으면 자동으로 기호적 검증을 쓴다.
+
+### 6.2 기호적 검증
+프로그램과 망을 하나의 정수 제약 모델로 적고, "망과 규칙이 다른 입력이 있는가?"를 묻는다.
+- **질문의 단위**: 출력 단위마다, 방향(망 > 규칙, 망 < 규칙)마다, 어떤 규칙이 고르는지마다 따로 묻는다.
+- **보조정리**: 주장은 국소 창 모델(cutpoint.py)에서 먼저 증명한다. 거기서 안 되면 전체 모델에서 증명한다. 둘 다 안 되면 버린다.
+- **주장이 없는 망**(손 설계, shrink 결과, 다른 도구가 만든 망): 검증기가 망을 표본 입력 1,500개로 실행해 주장을 추측한다(infer.py).
+  - 범위: 각 은닉 단위의 표본 범위를 2ᵏ−1까지 넓힌 것.
+  - 비트·항: 곱의 좁은 인수의 각 비트(단독, 그리고 나머지 인수를 곱한 것), 나눗셈 몫의 각 비트, 곱과 나눗셈 자체.
+    단위 하나(a·h + c)나 두 단위의 차(h_u − h_v + c)가 모든 표본에서 그 값과 같을 때 주장으로 적는다.
+  - 추측은 컴파일러의 주장과 똑같이 증명한 뒤에만 쓰고, 증명되지 않으면 버린다. 그래서 추측이 틀려도 결과가 틀리지 않고, 느려질 뿐이다.
+- **증명의 기준: 두 솔버가 모두 "해 없음"**
+  - 증명이 기대는 "해 없음"은 모두 OR-Tools CP-SAT가 INFEASIBLE이라고 답하고, **Z3가 같은 모델을 정확한 정수로 다시 풀어 unsat을 확인한** 것이다.
+  - Z3가 반박하거나 시간이 다 되면 그 질문은 증명되지 않은 것이다. 주장은 버리고, 출력 질문이라면 결과는 "모름"이다.
+  - CP-SAT 9.15에서 해 있는 모델에 INFEASIBLE을 답하는 경우를 확인했기 때문이다(design.md §5.3).
+- **공허함 검사**: 증명을 보고하기 전에 모델이 실제 입력을 빼먹지 않았는지 확인한다.
+  - 아무 입력도 고정하지 않은 모델에 해가 있어야 한다.
+  - 전부 최소, 전부 최대, 무작위 10개 입력을 고정한 모델에도 각각 해가 있어야 한다.
+  - 하나라도 실패하면 오류로 멈춘다.
+- **범위**: 은닉 단위의 구간 경계가 2⁴⁰을 넘으면 "z ≥ B+1은 해 없음"(두 솔버 확인)으로 더 좁은 경계를 증명해 쓴다. 그런 경계가 없으면 2⁶⁰ 이하일 때 구간 경계를 그대로 쓰고, 그것도 넘으면 결과는 "모름"이다.
+- **시간**: 기본 300초(`--time-limit`)다. 넘으면 "모름"이다. 경계를 좁히는 단계도 이 시간 안에서 한다.
+
+### 6.3 무엇을 믿어야 하나 (신뢰 기반)
+"증명됨"은 다음이 맞다는 가정 아래의 증명이다. 그래서 이 코드들은 작고 단순하게 유지한다.
+1. 참조 인터프리터(interp.py)와 인코딩(codec.py): 규칙의 의미 그 자체다.
+2. 검증 모델을 만드는 코드(symbolic.py, cutpoint.py): 프로그램과 망을 제약으로 옮긴다.
+3. CP-SAT **와** Z3: 둘이 같은 질문에 같이 틀려야 거짓 증명이 나온다.
+   - 번역기(crosscheck.py)는 작은 무작위 모델에서 두 솔버의 답이 일치하는지 시험한다.
+
+보장하지 않는 것:
+- `.gn` 규칙이 사용자의 의도와 맞는지.
+- 망 실행기의 정수 폭(§3.5).
+- 표본 검증의 결과.
+
+### 6.4 시간에 걸친 성질 (.gnv, `ganglion loop`)
+시스템 assert는 한 틱의 성질이고, 상태는 타입의 아무 값으로 둔다. .gnv는 **도달 가능한** 상태만, 여러 틱에 걸쳐 본다.
+```
+check elevator.gns                    // 검사할 시스템
+env shaft                             // 세상 모형: 규칙 모듈(.gn). 검사에만 쓴다
+wire motor -> shaft.motor             // 시스템 입출력, MOD.port, ENV.state -> ENV.input 또는 시스템 입력
+wire sensors.at_floor -> at_floor     // 시스템 입력은 env의 출력이나 상태만 구동할 수 있다
+always NAME: COND                     // 모든 실행의 모든 틱에서 성립
+respond NAME: T ~> G [unless U] [within N]
+```
+- **한 틱의 순서**:
+  1. 제어기를 읽지 않는 env(센서)가 먼저 돈다. 그 출력이 시스템 입력이 된다.
+  2. 제어기 모듈이 규칙대로 돈다. 모듈 증명이 있으므로 망과 같다.
+  3. 제어기를 읽는 env(플랜트)가 돌고 상태를 바꾼다.
+  - env 상태는 틱 시작 시점의 값으로 읽는다.
+- **자유 입력**: env가 구동하지 않는 시스템 입력과, 연결되지 않은 env 입력이다. 매 틱 타입의 모든 값을 시도한다.
+- **COND**: .gn 조건에 다음을 더한 것이다.
+  - `MOD.port`: 모듈이나 env의 입력, 출력, 상태.
+  - 과거 시제 연산자: `prev(c)`, `held(N, c)`(최근 N틱 내내), `once(N, c)`(최근 N틱 중 한 번), `once(c)`, `since(a, b)`.
+  - 각 연산자는 작은 감시 상태가 되어 시스템과 함께 탐색된다.
+- **respond**:
+  - 대기 중 = (전 틱에 대기 중 또는 T) 그리고 G가 아님. 셈 = 대기 중 그리고 U가 아님.
+  - 셈 틱이 끊이지 않고 이어지는 가장 긴 사슬이 최악 대기다. U는 방해이며 시계를 다시 시작한다.
+  - 셈 틱으로 된 고리가 있으면 영원히 기다리는 실행이 있다는 뜻이다. 이때 반례는 고리(lasso)다.
+- **증명**: 초기 상태에서 너비 우선으로 모든 자유 값을 시도한다. 새 상태가 더 나오지 않으면 끝난다. 반례는 가장 짧은 실행이다.
+
+---
+
+## 7. 명령 요약
+```
+python -m ganglion check   F.gn                    문법·타입 검사
+python -m ganglion compile F.gn [-o net.json] [--plain] [--search SEC]
+python -m ganglion verify  F.gn [--net net.json] [--plain] [--symbolic] [--limit N] [--time-limit SEC] [--json]
+python -m ganglion run     F.gn "x=1,go=true" ... [--net net.json]   스텝 실행: 망·규칙 비교
+python -m ganglion plan    F.gn                    권장 층 수, 증명된 뉴런 하한
+python -m ganglion prove   F.gn --neurons N        작은 문제: N개로 되는지 전수 탐색
+python -m ganglion shrink  F.gn --net a.json [-o min.json]   크기 줄이기 (결과는 주장 없음)
+python -m ganglion loop    H.gnv [--net M=w.json]  시간에 걸친 성질: 닫힌 고리의 도달 상태 전수 (§6.4)
+```
+필요한 것: Python 3.10+, numpy. 기호적 검증과 shrink는 `ortools`, 기호적 검증은 `z3-solver`도 필요하다.

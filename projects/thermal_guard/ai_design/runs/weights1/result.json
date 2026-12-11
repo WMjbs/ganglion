@@ -1,0 +1,17 @@
+{
+ "arm": "weights",
+ "trial": 1,
+ "rounds": [
+  {
+   "round": 1,
+   "ok": true,
+   "author_s": 120.9,
+   "check_s": [
+    78.4,
+    96.9
+   ],
+   "invalid": false
+  }
+ ],
+ "accepted": true
+}

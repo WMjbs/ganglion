@@ -1,0 +1,14 @@
+ganglion heater
+
+input  reading : int[0..300]
+input  target  : int[0..280]
+input  alarm   : bool
+state  mem     : int[0..20] = 0
+output duty    : int[0..10]
+
+rule alarm || target == 0 || reading < 5 || reading >= 290 -> duty = 0
+
+// Compensate for modeled heat loss and correct the temperature error.
+// Duty saturates at 0 and 10. From 20 C the plant can reach at most
+// 270 C, so targets from 271 through 280 exceed the plant's capacity.
+else -> duty = target - reading + (reading - 20) / 25
