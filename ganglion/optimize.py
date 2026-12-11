@@ -41,6 +41,32 @@ import numpy as np
 from .ast import And, BoolT, Cmp, EnumT, IntT, LinCmp, LinExpr, Not, Or, Program, Ref, lin_range
 from .codec import input_labels, output_labels
 from .compiler import CompileError
+
+
+# Budgets in work units (see _spend; about 0.15-0.6 M per second).  Measured with benchmarks/count_work.py (design 6.13):
+# one visiting order costs <= 1.3 M on almost every example and benchmark, 10-16 M on the five biggest.
+ORDER_WORK = 1_500_000  # try more visiting orders only while one order costs less than this (~3 s)
+COMPILE_WORK = 20_000_000  # compile_best: past this, the plain compiler's network (~1 min)
+
+
+class CompileBudget(CompileError):
+    """The optimizer used up its work budget (compile_best then keeps the plain compiler's network)."""
+
+
+# Work = terms walked by _items (every rewrite scan) + 10 per new cube normal form: these two track the
+# optimizer's time within about 3x on logic and arithmetic programs alike (benchmarks/count_work.py, design 6.13).
+# Counting work instead of seconds keeps every result independent of the machine's speed
+# (build/recheck regenerate networks byte for byte).
+_WORK = None  # [units left], or None: unlimited
+_SPENT = [0]
+
+
+def _spend(n=1):
+    _SPENT[0] += n
+    if _WORK is not None:
+        _WORK[0] -= n
+        if _WORK[0] < 0:
+            raise CompileBudget("optimizer: work budget used up")
 from .network import Layer, Network
 
 MAX_TERMS = 20000
@@ -79,6 +105,7 @@ def _ckey(c):
 
 
 def _items(p):
+    _spend(1 + len(p))
     return sorted(p.items(), key=lambda kv: _ckey(kv[0]))
 
 # ---------------------------------------------------------------- literals
@@ -139,6 +166,7 @@ class Algebra:
         return cache[key]
 
     def _norm(self, lits) -> Optional[frozenset]:
+        _spend(10)
         lo, hi = {}, {}   # int var -> tightest x >= lo, x < hi
         bools, eqs, nes, ors, lins = {}, {}, defaultdict(set), set(), set()
         lits = set(lits)
@@ -1365,28 +1393,40 @@ def _require_supported(prog: Program) -> None:
 
 
 def compile_optimized(prog: Program, keep: int = 6, global_time: float = 0.0,
-                      orders: int = 4, order_budget: float = 3.0) -> Network:
+                      orders: int = 4, order_work: int = ORDER_WORK, work: int = None) -> Network:
     """Deterministic.  The greedy rewrite rules depend on the visiting order, so when a build is quick
-    (< order_budget seconds) a few more fixed orders are tried and the smallest network wins."""
-    import time
-    global _SALT
-    if _uses_products(prog):
-        return _compile_with_front(prog, keep, global_time, orders, order_budget)
-    best = None
-    for salt in range(orders):
-        _SALT = salt
-        try:
-            t0 = time.time()
-            net = _compile_once(prog, keep, global_time if salt == 0 else 0.0)
-            spent = time.time() - t0
-        finally:
-            _SALT = 0
-        key = (net.neuron_count(), net.param_count())
-        if best is None or key < best[0]:
-            best = (key, net)
-        if spent > order_budget:
-            break
-    return best[1]
+    (< order_work units) a few more fixed orders are tried and the smallest network wins.
+    work: total budget in work units (see _spend); CompileBudget when the first order
+    does not finish within it (later orders that run out are skipped: the best finished one is kept)."""
+    global _SALT, _WORK
+    outer = _WORK is None and work is not None
+    if outer:
+        _WORK = [work]
+    try:
+        if _uses_products(prog):
+            return _compile_with_front(prog, keep, global_time, orders, order_work)
+        best = None
+        for salt in range(orders):
+            _SALT = salt
+            try:
+                w0 = _SPENT[0]
+                net = _compile_once(prog, keep, global_time if salt == 0 else 0.0)
+                spent = _SPENT[0] - w0
+            except CompileBudget:
+                if best is None:
+                    raise
+                break
+            finally:
+                _SALT = 0
+            key = (net.neuron_count(), net.param_count())
+            if best is None or key < best[0]:
+                best = (key, net)
+            if spent > order_work:
+                break
+        return best[1]
+    finally:
+        if outer:
+            _WORK = None
 
 
 # ---------------------------------------------------------------- products and divisions
@@ -1481,10 +1521,10 @@ def drop_dead(net: Network) -> Network:
     return net
 
 
-def _compile_with_front(prog: Program, keep, global_time, orders, order_budget) -> Network:
+def _compile_with_front(prog: Program, keep, global_time, orders, order_work) -> Network:
     from .compiler import front_network
     inner, keys = lift_terms(prog)
-    net = compile_optimized(inner, keep, global_time, orders, order_budget)
+    net = compile_optimized(inner, keep, global_time, orders, order_work)
     front = front_network(prog, keys, input_labels(inner))
     return compose(front, net)
 
@@ -1505,6 +1545,8 @@ def _compile_once(prog: Program, keep: int = 6, global_time: float = 0.0) -> Net
                 sides = dict(zip(int_vars, combo))
                 try:
                     polys = choose_forms(unit_polys(prog, Algebra(prog), fold_or, sides, positive))
+                except CompileBudget:
+                    raise
                 except CompileError:
                     continue
                 cubes = {k for q in polys for k in q if k}
@@ -1522,6 +1564,8 @@ def _compile_once(prog: Program, keep: int = 6, global_time: float = 0.0) -> Net
     for forms in combos:
         try:
             variants = [form_polys(prog, alg, chain, forms, merge) for merge in (False, True)]
+        except CompileBudget:
+            raise
         except CompileError:
             continue
         cands = [[q for us in variants for q in _candidates(us[i])] for i in range(len(variants[0]))]
@@ -1766,14 +1810,16 @@ def _assemble_two(prog, tests, cubes, all_cubes, pneurons, out_layer, product_ro
     return Network(in_labels, out_labels, [Layer(W1, b1, True), Layer(W2, b2, True), out_layer()])
 
 
-def compile_best(prog: Program, search: float = 0.0) -> Network:
+def compile_best(prog: Program, search: float = 0.0, work: int = COMPILE_WORK) -> Network:
     """The smaller of the optimizing compiler and the plain compiler (both exact).
-    search > 0: also run the global cube selection for that many seconds."""
+    search > 0: also run the global cube selection for that many seconds.
+    work: the optimizer's budget in work units (see _spend; machine independent, about 0.4 M per second); past it, the plain network.
+    None: unlimited."""
     from .compiler import compile_program
 
     plain = compile_program(prog)
     try:
-        opt = compile_optimized(prog, global_time=search)
+        opt = compile_optimized(prog, global_time=search, work=work)
     except CompileError:
         return plain
     key = lambda n: (n.neuron_count(), n.param_count())  # noqa: E731
