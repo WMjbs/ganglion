@@ -1,0 +1,11 @@
+// 호스트 앱: 아무 때나 명령을 하나 만든다.  받아들여질 때까지(take) req와 cmd를 그대로 유지한다.
+ganglion app
+
+input  want : bool
+input  val  : int[0..3]
+input  take : bool
+state  pend : bool = false
+state  pcmd : int[0..3] = 0
+
+rule pend && take  -> pend = false
+rule !pend && want -> pend = true, pcmd = val

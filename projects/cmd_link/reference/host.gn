@@ -1,0 +1,32 @@
+// 참조 설계(검사 확인용): 호스트.  포기하면 sync 단계에서 ping의 ack로 장치의 순서 비트를 다시 맞춘다.
+ganglion host
+
+input  req        : bool
+input  cmd        : int[0..3]
+input  ack_in     : bool
+input  ack_in_seq : bool
+state  phase : {idle, busy, sync} = idle
+state  seq   : bool = false
+state  val   : int[0..3] = 0
+state  tries : int[0..3] = 0
+state  t     : int[0..2] = 0
+output take    : bool
+output tx_kind : {none, data, ping} = none
+output tx_seq  : bool
+output tx_cmd  : int[0..3]
+output sent_ok : bool
+output gave_up : bool
+
+rule phase == idle && req && seq -> take = true, tx_kind = data, tx_seq = true,  tx_cmd = cmd, val = cmd, phase = busy, tries = 0, t = 0
+rule phase == idle && req        -> take = true, tx_kind = data, tx_seq = false, tx_cmd = cmd, val = cmd, phase = busy, tries = 0, t = 0
+rule phase == idle && t >= 2     -> tx_kind = ping, t = 0
+rule phase == idle               -> t = t + 1
+rule phase == busy && ack_in && ack_in_seq && seq   -> sent_ok = true, phase = idle, seq = false, t = t + 1
+rule phase == busy && ack_in && !ack_in_seq && !seq -> sent_ok = true, phase = idle, seq = true,  t = t + 1
+rule phase == busy && t >= 2 && tries >= 3 -> gave_up = true, phase = sync, tx_kind = ping, t = 0
+rule phase == busy && t >= 2 && seq        -> tx_kind = data, tx_seq = true,  tx_cmd = val, tries = tries + 1, t = 0
+rule phase == busy && t >= 2               -> tx_kind = data, tx_seq = false, tx_cmd = val, tries = tries + 1, t = 0
+rule phase == busy                         -> t = t + 1
+rule phase == sync && ack_in && ack_in_seq -> phase = idle, seq = false, tx_kind = ping, t = 0
+rule phase == sync && ack_in               -> phase = idle, seq = true,  tx_kind = ping, t = 0
+rule phase == sync                         -> tx_kind = ping, t = 0

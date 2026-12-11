@@ -1,0 +1,12 @@
+ganglion app
+
+input offer     : bool
+input offer_cmd : int[0..3]
+input take      : bool
+
+state pending     : bool = false
+state pending_cmd : int[0..3] = 0
+
+rule pending && !take -> pending = true
+rule offer            -> pending = true, pending_cmd = offer_cmd
+else                  -> pending = false, pending_cmd = 0

@@ -1,0 +1,23 @@
+ganglion device_receive
+
+input rx_kind : {none, data, ping}
+input rx_seq  : bool
+
+state last_seq   : bool = false
+state data_gap   : int[0..9] = 9
+
+output ack_out     : bool
+output ack_out_seq : bool
+output applied     : bool
+
+// data_gap counts completed ticks without data. Copies of one command are at
+// most nine ticks apart. Seeing its bit on a different command without any
+// intervening data requires a missed command to exhaust its twelve-tick wait.
+// A ping leaves the sequence history intact and counts as a tick without data.
+rule rx_kind == data && rx_seq && (!last_seq || data_gap == 9) ->
+    ack_out = true, ack_out_seq = true, applied = true, last_seq = true, data_gap = 0
+rule rx_kind == data && !rx_seq && (last_seq || data_gap == 9) ->
+    ack_out = true, ack_out_seq = false, applied = true, last_seq = false, data_gap = 0
+rule rx_kind == data && rx_seq -> ack_out = true, ack_out_seq = true, data_gap = 0
+rule rx_kind == data           -> ack_out = true, ack_out_seq = false, data_gap = 0
+else                           -> data_gap = data_gap + 1

@@ -1,0 +1,12 @@
+ganglion reverse
+
+input drop : bool
+input ack  : bool
+input seq  : bool
+
+state arrival_ack : bool = false
+state arrival_seq : bool = false
+
+rule !drop && ack && seq -> arrival_ack = true, arrival_seq = true
+rule !drop && ack        -> arrival_ack = true, arrival_seq = false
+else                    -> arrival_ack = false, arrival_seq = false

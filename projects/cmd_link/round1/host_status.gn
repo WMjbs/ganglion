@@ -1,0 +1,12 @@
+ganglion host_status
+
+input sent_ok : bool
+input gave_up : bool
+
+state failed : bool = false
+
+output link_err : bool
+
+rule sent_ok         -> failed = false, link_err = false
+rule gave_up         -> failed = true, link_err = true
+rule failed          -> link_err = true

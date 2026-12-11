@@ -1,0 +1,16 @@
+ganglion forward
+
+input drop : bool
+input kind : {none, data, ping}
+input seq  : bool
+input cmd  : int[0..3]
+
+state arrival_kind : {none, data, ping} = none
+state arrival_seq  : bool = false
+state arrival_cmd  : int[0..3] = 0
+
+rule !drop && kind == data && seq -> arrival_kind = data, arrival_seq = true, arrival_cmd = cmd
+rule !drop && kind == data        -> arrival_kind = data, arrival_seq = false, arrival_cmd = cmd
+rule !drop && kind == ping && seq -> arrival_kind = ping, arrival_seq = true, arrival_cmd = cmd
+rule !drop && kind == ping        -> arrival_kind = ping, arrival_seq = false, arrival_cmd = cmd
+else                             -> arrival_kind = none, arrival_seq = false, arrival_cmd = 0

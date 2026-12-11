@@ -1,0 +1,6 @@
+ganglion actuator
+
+input level : int[0..3]
+state previous_level : int[0..3] = 0
+
+else -> previous_level = level

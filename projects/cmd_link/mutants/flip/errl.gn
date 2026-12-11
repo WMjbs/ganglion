@@ -1,0 +1,10 @@
+ganglion errl
+
+input  sent_ok : bool
+input  gave_up : bool
+state  on : bool = false
+output link_err : bool
+
+rule gave_up -> on = true, link_err = true
+rule sent_ok -> on = false
+rule on      -> link_err = true

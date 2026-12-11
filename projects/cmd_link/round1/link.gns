@@ -1,0 +1,54 @@
+system link
+
+use host_transfer
+use host_keepalive
+use host_status
+use device_receive
+use device_level
+
+input req        : bool
+input cmd        : int[0..3]
+input ack_in     : bool
+input ack_in_seq : bool
+input rx_kind    : {none, data, ping}
+input rx_seq     : bool
+input rx_cmd     : int[0..3]
+
+wire req        -> host_transfer.req
+wire cmd        -> host_transfer.cmd
+wire ack_in     -> host_transfer.ack_in
+wire ack_in_seq -> host_transfer.ack_in_seq
+wire host_transfer.send_data -> host_keepalive.send_data
+wire host_transfer.data_seq  -> host_keepalive.data_seq
+wire host_transfer.data_cmd  -> host_keepalive.data_cmd
+wire host_transfer.sent_ok   -> host_status.sent_ok
+wire host_transfer.gave_up   -> host_status.gave_up
+
+wire rx_kind -> device_receive.rx_kind
+wire rx_seq  -> device_receive.rx_seq
+wire rx_kind -> device_level.rx_kind
+wire rx_cmd  -> device_level.rx_cmd
+wire device_receive.applied -> device_level.applied
+
+output take        = host_transfer.take
+output tx_kind     = host_keepalive.tx_kind
+output tx_seq      = host_keepalive.tx_seq
+output tx_cmd      = host_keepalive.tx_cmd
+output sent_ok     = host_transfer.sent_ok
+output gave_up     = host_transfer.gave_up
+output link_err    = host_status.link_err
+output ack_out     = device_receive.ack_out
+output ack_out_seq = device_receive.ack_out_seq
+output level       = device_level.level
+output applied     = device_receive.applied
+
+assert take_sends_request: !take || (req && tx_kind == data && tx_cmd == cmd)
+assert take_and_finish_are_exclusive: !take || (!sent_ok && !gave_up)
+assert success_requires_ack: !sent_ok || ack_in
+assert finish_is_exclusive: !sent_ok || !gave_up
+assert finish_sends_no_data: (!sent_ok && !gave_up) || tx_kind != data
+assert failure_sets_error: !gave_up || link_err
+assert success_clears_error: !sent_ok || !link_err
+assert ack_exactly_on_data: (rx_kind == data && ack_out) || (rx_kind != data && !ack_out)
+assert ack_echoes_sequence: !ack_out || (ack_out_seq && rx_seq) || (!ack_out_seq && !rx_seq)
+assert applied_data_drives_level: !applied || (rx_kind == data && ack_out && level == rx_cmd)

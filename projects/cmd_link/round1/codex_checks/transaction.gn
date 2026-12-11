@@ -1,0 +1,20 @@
+ganglion transaction
+
+input take    : bool
+input cmd     : int[0..3]
+input seq     : bool
+input rx_kind : {none, data, ping}
+input sent_ok : bool
+input gave_up : bool
+
+state active    : bool = false
+state data_seen : bool = false
+state command   : int[0..3] = 0
+state last_seq  : bool = true
+state age       : int[1..12] = 1
+
+rule take && seq      -> active = true, data_seen = false, command = cmd, last_seq = true, age = 1
+rule take             -> active = true, data_seen = false, command = cmd, last_seq = false, age = 1
+rule sent_ok || gave_up -> active = false, data_seen = false, command = 0, age = 1
+rule active && rx_kind == data -> data_seen = true, age = age + 1
+rule active                   -> age = age + 1

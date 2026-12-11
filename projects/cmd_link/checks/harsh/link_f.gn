@@ -1,0 +1,21 @@
+// 호스트 -> 장치 프레임.  보낸 프레임은 다음 틱에 도착하거나 사라진다.
+// 가혹한 모형: 잃는 횟수에 한도가 없다.
+ganglion link_f
+
+input  kind : {none, data, ping}
+input  seq  : bool
+input  val  : int[0..3]
+input  down : bool
+input  drop : bool
+state  f_kind : {none, data, ping} = none
+state  f_seq  : bool = false
+state  f_val  : int[0..3] = 0
+state  loss   : int[0..2] = 0
+
+rule kind == none                    -> f_kind = none, f_seq = false, f_val = 0
+rule down                            -> f_kind = none, f_seq = false, f_val = 0, loss = 0
+rule drop                            -> f_kind = none, f_seq = false, f_val = 0, loss = 0
+rule kind == data && seq             -> f_kind = data, f_seq = true,  f_val = val, loss = 0
+rule kind == data                    -> f_kind = data, f_seq = false, f_val = val, loss = 0
+rule seq                             -> f_kind = ping, f_seq = true,  f_val = val, loss = 0
+else                                 -> f_kind = ping, f_seq = false, f_val = val, loss = 0

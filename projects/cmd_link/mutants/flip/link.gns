@@ -1,0 +1,35 @@
+system link
+
+use host
+use errl
+use dev
+
+input req        : bool
+input cmd        : int[0..3]
+input ack_in     : bool
+input ack_in_seq : bool
+input rx_kind    : {none, data, ping}
+input rx_seq     : bool
+input rx_cmd     : int[0..3]
+
+wire req        -> host.req
+wire cmd        -> host.cmd
+wire ack_in     -> host.ack_in
+wire ack_in_seq -> host.ack_in_seq
+wire host.sent_ok -> errl.sent_ok
+wire host.gave_up -> errl.gave_up
+wire rx_kind -> dev.rx_kind
+wire rx_seq  -> dev.rx_seq
+wire rx_cmd  -> dev.rx_cmd
+
+output take     = host.take
+output tx_kind  = host.tx_kind
+output tx_seq   = host.tx_seq
+output tx_cmd   = host.tx_cmd
+output sent_ok  = host.sent_ok
+output gave_up  = host.gave_up
+output link_err = errl.link_err
+output ack_out     = dev.ack_out
+output ack_out_seq = dev.ack_out_seq
+output level       = dev.level
+output applied     = dev.applied

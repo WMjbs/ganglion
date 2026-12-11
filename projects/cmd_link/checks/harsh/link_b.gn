@@ -1,0 +1,16 @@
+// 장치 -> 호스트 ack.  한도 없는 손실.
+ganglion link_b
+
+input  ack  : bool
+input  seq  : bool
+input  down : bool
+input  drop : bool
+state  b_ack : bool = false
+state  b_seq : bool = false
+state  loss  : int[0..2] = 0
+
+rule !ack                -> b_ack = false, b_seq = false
+rule down                -> b_ack = false, b_seq = false, loss = 0
+rule drop                -> b_ack = false, b_seq = false, loss = 0
+rule seq                 -> b_ack = true,  b_seq = true,  loss = 0
+else                     -> b_ack = true,  b_seq = false, loss = 0

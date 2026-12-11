@@ -1,0 +1,48 @@
+check ../link.gns
+
+env app
+env forward
+env reverse
+env transaction
+env actuator
+
+wire app.pending     -> req
+wire app.pending_cmd -> cmd
+wire take            -> app.take
+
+wire tx_kind        -> forward.kind
+wire tx_seq         -> forward.seq
+wire tx_cmd         -> forward.cmd
+wire forward.arrival_kind -> rx_kind
+wire forward.arrival_seq  -> rx_seq
+wire forward.arrival_cmd  -> rx_cmd
+
+wire ack_out             -> reverse.ack
+wire ack_out_seq         -> reverse.seq
+wire reverse.arrival_ack -> ack_in
+wire reverse.arrival_seq -> ack_in_seq
+
+wire take    -> transaction.take
+wire cmd     -> transaction.cmd
+wire tx_seq  -> transaction.seq
+wire rx_kind -> transaction.rx_kind
+wire sent_ok -> transaction.sent_ok
+wire gave_up -> transaction.gave_up
+wire level   -> actuator.level
+
+// The app's next offer and both directions' loss choices are free every tick.
+always takes_when_idle: !req || transaction.active || take
+always one_command_at_a_time: (!take || !transaction.active) && ((!sent_ok && !gave_up) || transaction.active)
+always alternating_sequence: !take || (tx_seq && !transaction.last_seq) || (!tx_seq && transaction.last_seq)
+always retry_deadlines: !transaction.active || ((tx_kind == data && (transaction.age == 3 || transaction.age == 6 || transaction.age == 9) && !sent_ok) || (tx_kind != data && ((transaction.age != 3 && transaction.age != 6 && transaction.age != 9) || sent_ok)))
+always retry_preserves_frame: tx_kind != data || take || (transaction.active && tx_cmd == transaction.command && ((tx_seq && transaction.last_seq) || (!tx_seq && !transaction.last_seq)))
+always final_deadline: (gave_up && transaction.active && transaction.age == 12 && !sent_ok) || (!gave_up && (!transaction.active || transaction.age != 12 || sent_ok))
+always delivery_belongs_to_current_command: rx_kind != data || (transaction.active && rx_cmd == transaction.command && ((rx_seq && transaction.last_seq) || (!rx_seq && !transaction.last_seq)))
+always applies_first_arrival_only: ((rx_kind != data || transaction.data_seen) && !applied) || (rx_kind == data && !transaction.data_seen && applied)
+always ack_completes_applied_command: (!sent_ok && !ack_in) || (sent_ok && ack_in && transaction.active && transaction.data_seen && ((ack_in_seq && transaction.last_seq) || (!ack_in_seq && !transaction.last_seq)))
+always error_latches_until_success: (!prev(link_err) || sent_ok || link_err) && (!link_err || gave_up || prev(link_err))
+always sends_every_three_ticks: !held(3, tx_kind == none)
+always watchdog_cuts_level: !held(10, rx_kind == none) || level == 0
+always level_changes_only_on_apply_or_watchdog: applied || held(10, rx_kind == none) || level == actuator.previous_level
+
+respond completes_after_take: take ~> sent_ok || gave_up within 12
