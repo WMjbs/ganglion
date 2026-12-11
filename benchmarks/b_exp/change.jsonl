@@ -1,0 +1,2 @@
+{"change": "C1 window 20->15", "module": "rise_watch", "ruletab": {"ops": [49, 49], "bytes": [432, 432], "same_layout": true, "proof": "proved", "proof_s": 0.03}, "weights": {"neurons": [20, 20], "bytes": [628, 628], "compile_s": 9.91, "proof": "proved", "proof_s": 2.86}, "changed_data": true}
+{"change": "C2 jump fault", "module": "sense", "ruletab": {"ops": [16, 36], "bytes": [152, 322], "same_layout": false, "proof": "proved", "proof_s": 0.01}, "weights": {"neurons": [5, 9], "bytes": [128, 244], "compile_s": 0.95, "proof": "proved", "proof_s": 1.0}, "changed_data": true}
