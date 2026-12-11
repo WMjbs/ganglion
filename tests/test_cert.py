@@ -43,16 +43,20 @@ class TestCertificate(unittest.TestCase):
         for f, h in cert["files"].items():
             self.assertEqual(len(h), 64, f)
 
-    def test_big_assert_falls_back_to_z3(self):
+    def test_big_assert_by_boxes(self):
         s = S.parse_system(os.path.join(ROOT, "projects", "thermal_guard", "guard_system.gns"))
         a = next(a for a in s.asserts if a.name == "s4_sensor_off")
         r = S.prove_assert(s, a)
         self.assertTrue(r.ok)
-        self.assertEqual(r.method, "symbolic")
+        self.assertEqual(r.method, "boxes")  # 71 million cases: interval boxes instead of enumeration
         self.assertEqual(r.opened, ["sense", "guard", "heater"])
-        # and a false assert is not proved that way
+        # Z3 (the last resort) agrees on the same abstraction
+        self.assertEqual(S._check_assert_z3(s, a, {"sense", "guard", "heater"})[0], "proved")
+        # and a false assert is not proved, with a concrete case
         bad = S._parse_assert(s, "bad", "reading < 200 || duty == 0", 1, lambda ln, m: None)
-        self.assertFalse(S.prove_assert(s, bad).ok)
+        r = S.prove_assert(s, bad)
+        self.assertFalse(r.ok)
+        self.assertGreaterEqual(r.example["free"]["input.reading"], 200)
 
 
 if __name__ == "__main__":

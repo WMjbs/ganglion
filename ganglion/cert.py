@@ -99,7 +99,17 @@ class _Certifier:
         for a in s.asserts:
             r = S.prove_assert(s, a, limit=self.assert_limit)
             if r.ok:
-                self.claims.append({"kind": "assert", "name": a.name, "opened": r.opened, "method": r.method})
+                claim = {"kind": "assert", "name": a.name, "opened": r.opened, "method": r.method}
+                big = S._space_of(s, a, set(r.opened)) > EXHAUSTIVE_MAX
+                if big and not any(s.modules[m].open for m in r.opened):  # a box tree a checker can walk
+                    from .assertbox import certify_assert
+                    os.makedirs(os.path.join(self.out, "boxes"), exist_ok=True)
+                    path = os.path.join(self.out, "boxes", f"assert_{a.name}.boxes.gz")
+                    n = certify_assert(s, a, r.opened, path)
+                    if n is not None:
+                        claim.update(method="boxes", boxes=self.add_file(path))
+                        self.log(f"  assert {a.name}: {n:,} boxes")
+                self.claims.append(claim)
             else:
                 self.unproved.append(f"assert {a.name}: {r.note or 'counterexample'}")
             self.log(f"  assert {a.name}: {'proved' if r.ok else 'NOT proved'} (opened {', '.join(r.opened)})")

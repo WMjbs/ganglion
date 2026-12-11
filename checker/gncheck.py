@@ -141,7 +141,7 @@ def arithmetic(op, lhs, rhs):
     return Integer(read, lo, hi, interval)
 
 
-def linear(raw, scope):
+def linear(raw, scope, reduce_floors=True):
     """Return a constant and coefficient map over monomials and floor divisions."""
     op, *args = raw
     if op == "num":
@@ -156,22 +156,23 @@ def linear(raw, scope):
             return 0, {("product", tuple(sorted(names))): coef}
         return (0 if names else coef), {}
     if op == "/":
-        const, terms = linear(args[0], scope)
+        const, terms = linear(args[0], scope, reduce_floors)
         divisor = args[1]
         if not terms:
             return const // divisor, {}
-        common = math.gcd(divisor, *terms.values())
-        const, divisor = const // common, divisor // common
-        terms = {term: coef // common for term, coef in terms.items()}
-        if divisor == 1:
-            return const, terms
+        if reduce_floors:
+            common = math.gcd(divisor, *terms.values())
+            const, divisor = const // common, divisor // common
+            terms = {term: coef // common for term, coef in terms.items()}
+            if divisor == 1:
+                return const, terms
         return 0, {("floor", const, tuple(sorted(terms.items())), divisor): 1}
-    first, coefficients = linear(args[0], scope)
+    first, coefficients = linear(args[0], scope, reduce_floors)
     if op == "neg":
         return -first, {term: -coef for term, coef in coefficients.items()}
     if op == "pos":
         return first, coefficients
-    second, other = linear(args[1], scope)
+    second, other = linear(args[1], scope, reduce_floors)
     sign = 1 if op == "+" else -1
     for term, coef in other.items():
         coefficients[term] = coefficients.get(term, 0) + sign * coef
@@ -503,6 +504,7 @@ class Monitor:
 @dataclass(frozen=True)
 class Assignment:
     read: object
+    interval: object
     raw: tuple = None
 
 
@@ -531,6 +533,28 @@ class Program:
                 break
         return values
 
+    def output_intervals(self, env, count):
+        lower = {name: np.full(count, domain.hi, dtype=domain.dtype)
+                 for name, domain in self.outputs.items()}
+        upper = {name: np.full(count, domain.lo, dtype=domain.dtype)
+                 for name, domain in self.outputs.items()}
+        remaining = np.ones(count, dtype=bool)
+        for condition, assignments in itertools.chain(self.rules, [(None, {})]):
+            if not np.any(remaining):
+                break
+            truth = 1 if condition is None else condition.truth(env)
+            candidate = remaining & (truth != -1)
+            if np.any(candidate):
+                for name, domain in self.outputs.items():
+                    expr = assignments.get(name)
+                    lo, hi = expr.interval(env) if expr else (self.defaults[name],) * 2
+                    np.minimum(lower[name], np.asarray(lo, dtype=domain.dtype),
+                               out=lower[name], where=candidate)
+                    np.maximum(upper[name], np.asarray(hi, dtype=domain.dtype),
+                               out=upper[name], where=candidate)
+            remaining &= truth != 1
+        return {name: (lower[name], upper[name]) for name in self.outputs}
+
 
 def clip(value, domain):
     # Non-int64 limits and values use Python integer comparisons.
@@ -539,16 +563,23 @@ def clip(value, domain):
     return np.clip(value, domain.lo, domain.hi)
 
 
-def assignment(expr, domain):
+def assignment(expr, domain, raw=None):
     if domain.lo <= expr.lo and expr.hi <= domain.hi:
-        return expr.read
+        return Assignment(expr.read, expr.interval, raw)
     if expr.hi < domain.lo:
-        return number(domain.lo).read
+        return assignment(number(domain.lo), domain, raw)
     if expr.lo > domain.hi:
-        return number(domain.hi).read
-    if fits(min(expr.lo, domain.lo), max(expr.hi, domain.hi)):
-        return lambda env: clip(expr.read(env), domain)
-    return lambda env: clip(np.asarray(expr.read(env), dtype=object), domain)
+        return assignment(number(domain.hi), domain, raw)
+    wide = not fits(min(expr.lo, domain.lo), max(expr.hi, domain.hi))
+
+    def saturate(value):
+        return clip(np.asarray(value, dtype=object) if wide else value, domain)
+
+    def interval(env):
+        lo, hi = expr.interval(env)
+        return saturate(lo), saturate(hi)
+
+    return Assignment(lambda env: saturate(expr.read(env)), interval, raw)
 
 
 def program(source):
@@ -586,13 +617,14 @@ def program(source):
             if target.kind == "int":
                 start = parser.index
                 raw = parser.lin()
-                expr = integer_expression(*linear(raw, parser.scope), parser.scope)
+                # Assert box assignments collect terms but keep floor divisions as terms.
+                expr = integer_expression(*linear(raw, parser.scope, reduce_floors=False), parser.scope)
                 tokens = parser.tokens[start:parser.index]
                 if re.fullmatch(r"[+-]?[0-9]+", "".join(tokens)) and len(tokens) <= 2:
                     require(target.contains(expr.lo), f"integer literal outside range for {name}")
-                assignments[name] = Assignment(assignment(expr, target), raw)
+                assignments[name] = assignment(expr, target, raw)
             else:
-                assignments[name] = Assignment(number(parser.literal(target)).read)
+                assignments[name] = assignment(number(parser.literal(target)), target)
             if not parser.take(","):
                 break
         rules.append((condition, assignments))
@@ -779,6 +811,21 @@ class Wire:
     def read(self, signals):
         value = signals[self.source]
         return value if self.labels is None else self.labels[value]
+
+    def interval(self, signals):
+        lo, hi = signals[self.source]
+        if self.labels is None:
+            return lo, hi
+        lo, hi = np.asarray(lo, dtype=np.intp), np.asarray(hi, dtype=np.intp)
+        first, last = self.labels[lo], self.labels[hi]
+        lower, upper = np.minimum(first, last), np.maximum(first, last)
+        if np.any(hi - lo > 1):
+            # Enum declaration orders can differ at the ends of a wire.
+            for index, label in enumerate(self.labels):
+                inside = (lo < index) & (index < hi)
+                np.minimum(lower, label, out=lower, where=inside)
+                np.maximum(upper, label, out=upper, where=inside)
+        return lower, upper
 
 
 def wire(src, source, target):
@@ -1103,7 +1150,7 @@ def box_tokens(data):
             tokens = (partial + chunk).split()
             partial = tokens.pop() if chunk and not chunk[-1:].isspace() else b""
             for token in tokens:
-                if not (token.isdigit() or token[:1] in (b"+", b"-") and token[1:].isdigit()):
+                if not (token.isdigit() or token.startswith(b"-") and token[1:].isdigit()):
                     raise Invalid(f"invalid box tree integer {token[:32]!r}")
                 yield int(token)
             if not chunk:
@@ -1330,16 +1377,64 @@ def check_module(claim, sys_model, files, limit):
                           f"expected {expected[row, unit]}")
 
 
-def check_assert(claim, sys_model, limit):
+def assert_box_dimensions(sys_model, opened, refs):
+    dimensions = {}
+    free_sources = {**sys_model.inputs, **destinations(sys_model.modules, "outputs")}
+
+    def add_source(source):
+        if source.split(".")[0] not in opened:
+            dimensions.setdefault(source, free_sources[source])
+
+    for alias in opened:
+        model = sys_model.modules[alias].model
+        for name in model.inputs:
+            add_source(sys_model.wires[f"{alias}.{name}"].source)
+        dimensions.update((f"{alias}.{name}", domain) for name, domain in model.states.items())
+    for name in sorted(refs):
+        add_source(sys_model.outputs.get(name, name))
+    return dimensions
+
+
+def check_assert_boxes(data, sys_model, opened, test, refs, visible_outputs):
+    dimensions = assert_box_dimensions(sys_model, opened, refs)
+    leaf_number = 1
+    for lows, highs in box_batches(data, tuple(dimensions.values())):
+        count = len(lows)
+        signals = {name: (lows[:, i], highs[:, i]) for i, name in enumerate(dimensions)}
+        for alias in opened:
+            model = sys_model.modules[alias].model
+            env = {name: sys_model.wires[f"{alias}.{name}"].interval(signals) for name in model.inputs}
+            env.update((name, signals[f"{alias}.{name}"]) for name in model.states)
+            signals.update((f"{alias}.{name}", interval)
+                           for name, interval in model.output_intervals(env, count).items())
+        sys_model.output_values(signals, visible_outputs)
+        truth = np.broadcast_to(test.truth(signals), (count,))
+        failing = np.flatnonzero(truth != 1)
+        if len(failing):
+            row = failing[0]
+            status = "false" if truth[row] == -1 else "unknown"
+            raise Invalid(f"assert condition is {status} on box leaf {leaf_number + row}")
+        leaf_number += count
+
+
+def check_assert(claim, sys_model, files, limit):
     test, refs = lookup(sys_model.assertions, claim.get("name"), "assert")
     opened = claim.get("opened")
     require(isinstance(opened, list) and all(isinstance(name, str) and name in sys_model.modules
                                              for name in opened), "invalid opened module list")
     require(len(opened) == len(set(opened)), "duplicate opened module")
-    require(claim.get("method") in ("exhaustive", "symbolic"), "unknown assert method")
+    method = claim.get("method")
+    require(method in ("exhaustive", "symbolic", "boxes"), "unknown assert method")
+    visible_outputs = [name for name in sys_model.outputs if name in refs]
+    if method == "boxes":
+        for alias in opened:
+            require(sys_model.modules[alias].model.rules, f"assert boxes includes open module {alias}")
+        order = [alias for alias in sys_model.order if alias in opened]
+        data = files.bytes(files.cert_path(claim.get("boxes")))
+        check_assert_boxes(data, sys_model, order, test, refs, visible_outputs)
+        return
     active, dimensions = set(), {}
     outputs = destinations(sys_model.modules, "outputs")
-    visible_outputs = [name for name in sys_model.outputs if name in refs]
     needed = [sys_model.outputs.get(name, name) for name in sorted(refs)]
     while needed:
         source = needed.pop()
@@ -1542,7 +1637,7 @@ def check_claim(claim, sys_model, loop, files, limit):
     if kind == "module":
         check_module(claim, sys_model, files, limit)
     elif kind == "assert":
-        check_assert(claim, sys_model, limit)
+        check_assert(claim, sys_model, files, limit)
     elif kind in ("always", "respond"):
         require(loop is not None, "temporal claim requires a .gnv root")
         prop = lookup(loop.properties, claim.get("name"), "property")

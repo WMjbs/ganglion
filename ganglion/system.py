@@ -497,7 +497,7 @@ class AssertProof:
     seconds: float
     example: dict = None  # a failing case: the free values and what the opened modules output
     note: str = ""
-    method: str = "exhaustive"  # "exhaustive" (every case of the abstraction) | "symbolic" (Z3, rule modules)
+    method: str = "exhaustive"  # "exhaustive" (every case) | "boxes" (interval boxes) | "symbolic" (Z3); rule modules
 
 
 class _TooBig(Exception):
@@ -668,6 +668,44 @@ def _prove_assert_z3(s: System, a: Assert, t0: float, total: int):
                        method="symbolic")
 
 
+def _check_assert_boxes(s: System, a: Assert, opened: set, time_limit: float = 60.0,
+                        max_leaves: int = 2_000_000):
+    """The abstraction decided by interval boxes (assertbox) instead of enumeration.  (None, leaves) if proved,
+    (example, 0) if a box is false (a counterexample of the abstraction), ({"too big": True}, 0) if undecided."""
+    from .assertbox import AssertSpace, search
+    if any(s.modules[m].open for m in opened):
+        return {"too big": True}, 0
+    try:
+        sp = AssertSpace(s, a, opened)
+    except ValueError:
+        return {"too big": True}, 0
+    tree, n, st = search(sp, max_leaves=max_leaves, time_limit=time_limit)
+    if st == "ok":
+        return None, n
+    if st.startswith("false at"):
+        point = {k: _from_index(t_, x) for k, t_, x in zip(sp.keys, sp.types, sp.false_point.tolist())}
+        return _example_of(s, a, sp.order, point), 0
+    return {"too big": True}, 0
+
+
+def _from_index(t, x):
+    if isinstance(t, BoolT):
+        return bool(x)
+    if isinstance(t, EnumT):
+        return t.values[int(x)]
+    return int(x)
+
+
+def _check_any(s: System, a: Assert, opened: set, limit: int):
+    """(example or None, cases, method): enumerate when the abstraction fits the limit, else boxes."""
+    try:
+        ex, n = _check_assert(s, a, opened, limit)
+        return ex, n, "exhaustive"
+    except _TooBig:
+        ex, n = _check_assert_boxes(s, a, opened)
+        return ex, n, "boxes"
+
+
 def _space_of(s: System, a: Assert, opened: set) -> int:
     return _abstraction(s, a, opened, 1 << 200)[2]
 
@@ -700,48 +738,48 @@ def prove_assert(s: System, a: Assert, limit: int = ASSERT_LIMIT, max_examples: 
     t0 = time.perf_counter()
     opened, total = set(), 0
     while True:
-        try:
-            ex, n = _check_assert(s, a, opened, limit)
-        except _TooBig:
-            ex, n = {"too big": True}, 0
+        ex, n, method = _check_any(s, a, opened, limit)
         total += n
         if ex is None:
             break
         # open one more module: one that produces a value the abstraction cut, rule modules first,
-        # latest in the run order first, skipping those that make the case space too big
-        _, free, _ = _abstraction(s, a, opened, 1 << 62)
+        # latest in the run order first, preferring a step whose abstraction can be enumerated
+        _, free, _ = _abstraction(s, a, opened, 1 << 200)
         cands = {k[0] for k in free if k[0] not in (None, "state")}
         cands = sorted(cands, key=lambda m: (s.modules[m].open, -s.order.index(m)))
         # one more module; if each alone passes the limit, grow from it: opening a module whose inputs are cut
-        # can enlarge the space, while also opening the modules that produce those inputs shrinks it again
-        step = _next_step(s, a, opened, cands, limit)
+        # can enlarge the space, while also opening the modules that produce those inputs shrinks it again.
+        # Past the limit the abstraction is decided by interval boxes, so the first candidate will do.
+        step = _next_step(s, a, opened, cands, limit) or set(cands[:1])
         if step:
             opened |= step
-        else:
+            continue
+        if "too big" in ex:  # every producer is open and the boxes did not decide it: ask Z3
             z = _prove_assert_z3(s, a, t0, total)
             if z is not None:
                 return z
-            note = "" if "too big" not in ex else f"the abstraction passed {limit:,} cases"
-            if "too big" in ex:
-                ex = None
-            else:
-                if max_examples > 1:
-                    ex, _ = _check_assert(s, a, opened, limit, max_examples)
-                note = ("cut values and states here range over their whole types, so the case may be unreachable; "
-                        f"opening the remaining modules would pass {limit:,} cases")
-            return AssertProof(a.name, False, [m for m in s.order if m in opened],
-                               [m for m in s.order if m not in opened], total, time.perf_counter() - t0, ex, note)
+            note = "neither enumeration, interval boxes nor Z3 decided the abstraction"
+            ex = None
+        else:
+            if max_examples > 1 and method == "exhaustive":
+                ex, _ = _check_assert(s, a, opened, limit, max_examples)
+            note = "cut values and states here range over their whole types, so the case may be unreachable"
+        return AssertProof(a.name, False, [m for m in s.order if m in opened],
+                           [m for m in s.order if m not in opened], total, time.perf_counter() - t0, ex, note)
     # drop opened modules the proof does not need (open modules first)
+    leaves = n if method == "boxes" else 0
     for m in sorted(opened, key=lambda m: (not s.modules[m].open, s.order.index(m))):
-        try:  # closing a module can grow the space (its output becomes free while its inputs stay needed)
-            ex, n = _check_assert(s, a, opened - {m}, limit)
-        except _TooBig:
-            continue
-        total += n
+        # closing a module can grow the space (its output becomes free while its inputs stay needed)
+        ex, k, how = _check_any(s, a, opened - {m}, limit)
         if ex is None:
             opened.discard(m)
+            method = how
+            leaves = k if how == "boxes" else 0
+            total += 0 if how == "boxes" else k
+    note = f"interval boxes: {leaves:,} leaves" if method == "boxes" else ""
     return AssertProof(a.name, True, [m for m in s.order if m in opened],
-                       [m for m in s.order if m not in opened], total, time.perf_counter() - t0)
+                       [m for m in s.order if m not in opened], total, time.perf_counter() - t0, note=note,
+                       method=method)
 
 
 # ------------------------------------------------------------------ C export

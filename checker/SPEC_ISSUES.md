@@ -29,3 +29,13 @@
 | §2.4–2.6, §9.3 | **Box expression normalization** | The interval rules leave the point at which algebraic simplification applies implicit. Use the §2.4 normalized terms for arithmetic comparisons. For assignments, propagate intervals over the written expression and require the variables of written products and floor divisions to be fixed when the expression survives saturation. A scalar coefficient on one variable is linear. This follows §9.3's instruction to use the assignment expression as written when its interval lies inside the target range. |
 
 The revised §2.4 explicitly settles the earlier GCD question. A nondivisible threshold now rejects both `==` and `!=`. The revised §9.3 lists the module `net` field, and the current `thermal_guard` manifest uses the stored-byte hashes for all gzip evidence.
+
+## Task 3 specification update
+
+| Section | Issue | Decision and rationale |
+| --- | --- | --- |
+| §7.4, §9.3 | **Execution-order ties in assert box dimensions** | The tick semantics permit any topological order, while the split dimension depends on the chosen order. Use the reference declaration-order tie break stated in §7.4 and then filter that full order by membership in the claim's `opened` list. Include the free inputs and state of every listed module. For the final condition, use references that survive §2.4 normalization and order them by the system-visible names. |
+| §7.2, §9.3 | **Intervals on enum wires with different label orders** | The wiring rule matches names. Remap every source ordinal in the interval by label and take the minimum and maximum destination ordinals. An interior source ordinal can become a destination endpoint when labels are reordered. |
+| §2.4, §9.3 | **Identifying floor-division terms in assert assignments** | The spec requires collecting equal terms and separately defines interval bounds for floor terms. Normalize a floor term's numerator recursively and use the numerator and divisor to identify the term. Fold constant floors. Keep nonconstant floors as terms in assert assignments, including when a divisor could cancel algebraically. Conditions use the existing §2.4 comparison normalization shared with module boxes. |
+
+The current §9.3 explicitly limits the optional integer prefix in box trees to a minus sign. The shared module and assert tree reader follows that spelling.

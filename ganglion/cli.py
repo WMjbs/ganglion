@@ -394,7 +394,7 @@ def cmd_system(args) -> int:
                     scope = ("for ANY weights of " + ", ".join(open_mods)) if open_mods and not dep else \
                             ("for these weights of " + ", ".join(dep)) if dep else "always"
                     print(f"  PROVED      {a.name}: {a.text}")
-                    how = "symbolic (Z3)" if r.method == "symbolic" else f"{r.cases:,} cases"
+                    how = "symbolic (Z3)" if r.method == "symbolic" else r.note if r.method == "boxes" else f"{r.cases:,} cases"
                     print(f"              {scope}; uses {', '.join(r.opened) or 'no module'}, "
                           f"{how}, {r.seconds:.2f}s")
                 else:

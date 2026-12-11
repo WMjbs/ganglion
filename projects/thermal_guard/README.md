@@ -54,7 +54,7 @@ python -m ganglion loop --symbolic projects/thermal_guard/loop.gnv            # 
 | assert | 결과 |
 |---|---|
 | S1–S3 | 증명 (heater만 열어 약 355만 경우를 나열) |
-| S4 | 증명 (sense, guard, heater를 열어 Z3) |
+| S4 | 증명 (sense, guard, heater를 열어 7,100만 경우. 처음엔 Z3, 지금은 구간 상자 3개로 0.01초이며 증명서의 독립 검사기도 확인한다) |
 
 **도구에 대한 교훈**: 상태가 수백만 개 이하면 명시적 탐색이 정확하고 빠르다(최악 시간까지).
 기호적 검사기는 상태가 그보다 많을 때 쓰는 것이고, 산술이 많은 모델에서는 아직 약하다.
