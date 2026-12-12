@@ -1,0 +1,4 @@
+{"rules": 4, "bit_prove_s": 5.6, "cubes": 5, "bit": {"bad": 0, "mean": 136.0, "max": 136, "bytes": 208}, "ifelse": {"bad": 0, "mean": 35.7475, "max": 53, "bytes": 144}, "relu_prove_s": 14.2, "relu": {"bad": 0, "mean": 106.0, "max": 106, "bytes": 156}}
+{"rules": 8, "bit_prove_s": 14.7, "cubes": 8, "bit": {"bad": 0, "mean": 184.0, "max": 184, "bytes": 296}, "ifelse": {"bad": 0, "mean": 40.2925, "max": 61, "bytes": 202}, "relu_prove_s": 32.4, "relu": {"bad": 0, "mean": 167.0, "max": 167, "bytes": 264}}
+{"rules": 16, "bit_prove_s": 51.8, "cubes": 17, "bit": {"bad": 0, "mean": 237.0, "max": 237, "bytes": 400}, "ifelse": {"bad": 0, "mean": 79.7925, "max": 141, "bytes": 576}}
+{"rules": 32, "bit_prove_s": 176.4, "cubes": 33, "bit": {"bad": 0, "mean": 352.0, "max": 352, "bytes": 604}, "ifelse": {"bad": 0, "mean": 40.27, "max": 58, "bytes": 218}}

@@ -105,7 +105,7 @@ def _arr(rows, t):
 
 
 def run(prog, net, gcc: str = "gcc", opt: str = "-O2", reps: int = 30, workdir: str = None,
-        hybrid_parts=None) -> dict:
+        hybrid_parts=None, source: str = None) -> dict:
     name = _cident(prog.name)
     t = io_type(prog)
     X, Y = vectors(prog)
@@ -113,7 +113,7 @@ def run(prog, net, gcc: str = "gcc", opt: str = "-O2", reps: int = 30, workdir: 
     mod = os.path.join(d, f"{name}.c")
     har = os.path.join(d, f"{name}_bench.c")
     exe = os.path.join(d, "gnb.exe")  # Windows asks for admin rights for names with "patch", "setup", ...
-    _write(mod, module_c(prog, net, name, hybrid_parts))
+    _write(mod, source or module_c(prog, net, name, hybrid_parts))
     _write(har, HARNESS % dict(T=t, N=name, NV=len(X), NI=len(input_labels(prog)),
                                         NO=len(output_labels(prog)), X=_arr(X, t), Y=_arr(Y, t), R=reps))
     c = subprocess.run([gcc, opt, "-msse2", "-o", exe, mod, har], capture_output=True, text=True)

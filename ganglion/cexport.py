@@ -306,18 +306,20 @@ def hybrid(prog: Program, prove: bool = True, time_limit: float = 300.0):
     return inner, keys, net
 
 
-def hybrid_net_c(prog: Program, inner: Program, keys: list, inner_net, name: str, t: str) -> str:
-    """`name_net(x, y)` over the original vectors: terms in C, then the inner network."""
+def hybrid_net_c(prog: Program, inner: Program, keys: list, inner_net, name: str, t: str, logic: str = None) -> str:
+    """`name_net(x, y)` over the original vectors: terms in C, then the inner network
+    (or `logic`: the source of a `static inline void {name}_logic(const T *x, T *y)` over the inner vectors,
+    e.g. bitnet.logic_c, which works in the vector type itself)."""
     R = _Rules(prog, t)
     R.cache = {}
     inner_labels = input_labels(inner)
     orig = {lab: i for i, lab in enumerate(input_labels(prog))}
     fresh = inner.inputs[len(prog.inputs):]
-    worst, _ = net_bounds(inner, inner_net)
+    worst, _ = net_bounds(inner, inner_net) if logic is None else (0, None)
     nt = "int32_t" if worst <= I32 else "int64_t" if worst <= I64 else None
     if nt is None:
         raise ValueError("inner network values pass int64")
-    if t == "int64_t":
+    if t == "int64_t" or (logic is not None and io_type(inner) == "int64_t"):
         nt = "int64_t"
     lines = [f"void {name}_net(const {t} *x, {t} *y) {{"]
     for k, v in zip(keys, fresh):
@@ -326,6 +328,10 @@ def hybrid_net_c(prog: Program, inner: Program, keys: list, inner_net, name: str
         cv = f"t_{_cident(v.name)}"
         lines.append(f"    {ct} {cv} = {R.term(k, ct)};")
         R.cache[k] = cv
+    if not keys and nt == t:  # nothing lifted: the logic reads x directly, no copy
+        if logic is not None:
+            return logic.replace(f"static inline void {name}_logic(", f"void {name}_net(")
+        return net_c(inner, inner_net, name, nt)
     names = {v.name: f"t_{_cident(v.name)}" for v in fresh}
     vec = []
     for lab in inner_labels:
@@ -339,7 +345,11 @@ def hybrid_net_c(prog: Program, inner: Program, keys: list, inner_net, name: str
         lines.append(f"    {name}_logic(a, b);")
         lines.append(f"    for (int i = 0; i < {n_out}; i++) y[i] = ({t})b[i];")
     lines.append("}")
-    body = net_c(inner, inner_net, name, nt).replace(f"void {name}_net(", f"static inline void {name}_logic(")
+    if logic is not None:
+        nt_body = logic
+    else:
+        nt_body = net_c(inner, inner_net, name, nt).replace(f"void {name}_net(", f"static inline void {name}_logic(")
+    body = nt_body
     return body + "\n".join(lines) + "\n"
 
 
