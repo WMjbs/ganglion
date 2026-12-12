@@ -10,6 +10,10 @@
 > Why: a side-by-side study against if/else C + CBMC ([benchmarks/s3](benchmarks/s3/README.md)) showed the proofs,
 > not the network form, are what sets it apart. The description below is the original network-centred one.
 >
+> **Technical report (2026-12-12)**: [docs/report/report.md](docs/report/report.md) — the language, what is proved,
+> certificates and the independent checker, and the comparison with CBMC, NuSMV and Kind 2; every claim re-runs with
+> `python docs/report/reproduce.py`.
+>
 > Ganglion turns rule logic ("if the score is ≥ 90 then A, …", "when the timer fires, switch the light") into a
 > small **integer-weight ReLU network that behaves exactly like the rules**: no training, no approximation.
 > An AI writes the rules (`.gn` language) and may hand-design weights; a compiler produces weights automatically;
