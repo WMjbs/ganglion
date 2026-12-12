@@ -51,6 +51,7 @@ from . import system as S
 from .vexec import vec_net_step, vec_step
 
 TABLE_MAX = 4_000_000  # module cases (inputs x states) tabulated up front; past it, computed when needed
+CHUNK = 1 << 20        # (state, free) edges computed per step call: bounds the memory of one pass
 
 _ID = r"[A-Za-z_][A-Za-z0-9_]*"
 _TEMPORAL = ("prev", "held", "once", "since")
@@ -443,28 +444,71 @@ class Loop:
             run(e, h.envs[e], lambda p, e=e: self.wired[f"{e}.{p}"])
         for (m, v) in self.state_vars:  # env states not stepped yet keep their value
             sig.setdefault(f"{m}.{v.name}", cur[f"{m}.{v.name}"])
+        value = run = None  # `value` calls itself: break the cycle so the columns are freed now, not by the gc
         return sig, [nxt[f"{m}.{v.name}"] for m, v in self.state_vars]
 
+    def step_keys(self, keys: np.ndarray, want=()):
+        """Step every (state, free) edge out of packed states `keys`, CHUNK edges at a time.
+        Yields (first state position, next packed keys [n*F], {signal: column} for the signals in `want`)."""
+        F = self.F
+        per = max(1, CHUNK // F)
+        for i in range(0, keys.size, per):
+            k = keys[i:i + per]
+            cols = [np.repeat(c, F) for c in self.unpack(k)]
+            free = [np.tile(c, k.size) for c in self.free_idx]
+            sig, nx = self.step(cols, free)
+            yield i, self.pack(nx) if nx else np.zeros(k.size * F, dtype=np.int64), {w: sig[w] for w in want}
+
     def explore(self, max_states: int = 5_000_000):
-        """Every reachable state.  Returns (sorted keys, next index [S, F], signals per (state, free) edge)."""
+        """Every reachable state.  Returns (sorted keys, next index [S, F], signals per (state, free) edge).
+        The signals are an _EdgeSignals: computed again when asked, not stored (memory: S*F per signal read)."""
         F = self.F
         visited = self.pack([np.array([x]) for x in self.init])
         frontier = visited
         while frontier.size:
-            cols = [np.repeat(c, F) for c in self.unpack(frontier)]
-            free = [np.tile(c, frontier.size) for c in self.free_idx]
-            _, nx = self.step(cols, free)
-            keys = np.unique(self.pack(nx))
-            new = keys[~np.isin(keys, visited)]
+            parts = [np.unique(nk) for _, nk, _ in self.step_keys(frontier)]
+            keys = np.unique(np.concatenate(parts))
+            new = keys[~np.isin(keys, visited, assume_unique=True)]
             visited = np.union1d(visited, new)
             frontier = new
             if visited.size > max_states:
                 raise GangError(f"more than {max_states:,} reachable states")
-        cols = [np.repeat(c, F) for c in self.unpack(visited)]
-        free = [np.tile(c, visited.size) for c in self.free_idx]
-        sig, nx = self.step(cols, free)
-        nxt = np.searchsorted(visited, self.pack(nx)).reshape(visited.size, F)
-        return visited, nxt, sig
+        it = np.int32 if visited.size < 2 ** 31 else np.int64
+        nxt = np.empty((visited.size, F), dtype=it)
+        for i, nk, _ in self.step_keys(visited):
+            n = nk.size // F
+            nxt[i:i + n] = np.searchsorted(visited, nk).reshape(n, F)
+        return visited, nxt, _EdgeSignals(self, visited)
+
+
+class _EdgeSignals:
+    """Signals of the (state, free) edges, edge e = state position * F + free index.  Columns are made when first
+    asked for, in the smallest integer type that holds their value indices, and kept; `at` recomputes all."""
+
+    def __init__(self, loop: Loop, R: np.ndarray):
+        self.loop, self.R, self.cols = loop, R, {}
+
+    def columns(self, keys) -> dict:
+        miss = [k for k in dict.fromkeys(keys) if k not in self.cols]
+        if miss:
+            n = self.R.size * self.loop.F
+            out = {k: np.empty(n, dtype=np.min_scalar_type(max(_radix(self.loop.types[k]) - 1, 1))) for k in miss}
+            for i, _, sig in self.loop.step_keys(self.R, miss):
+                for k in miss:
+                    c = sig[k]
+                    out[k][i * self.loop.F:i * self.loop.F + c.size] = c
+            self.cols.update(out)
+        return {k: self.cols[k] for k in keys}
+
+    def at(self, e) -> dict:
+        e = np.asarray(e, dtype=np.int64).reshape(-1)
+        F = self.loop.F
+        cols = self.loop.unpack(self.R[e // F])
+        free = [c[e % F] for c in self.loop.free_idx]
+        return self.loop.step(cols, free)[0]
+
+    def __getitem__(self, key):  # sig[key][e], as when the signals were stored
+        return self.columns([key])[key]
 
 
 def initial_state_value(v):
@@ -616,12 +660,13 @@ class TemporalProof:
 
 
 def _product(loop: Loop, R, nxt, sig, mon: Monitors, extra):
-    """BFS over (reachable state, monitor state).  extra(c, mstate cols, out mstate cols) adds bits and returns
-    (more next-state columns, their radix, violation column or None).  Yields everything needed for traces."""
+    """BFS over (reachable state, monitor state).  extra.step(cond, extra cols) adds bits and returns
+    (more next-state columns, violation column or None); extra.edge_mask(extra cols, more), if there, picks the
+    edges to keep for later (else none are kept).  Yields everything needed for traces."""
     F = loop.F
-    S_ = R.size
     radix = mon.radix + extra.radix
     init_m = mon.init() + extra.init
+    nm_ = len(mon.radix)
 
     def pack(cols):
         k = np.zeros(len(cols[0]) if cols else 1, dtype=np.int64)
@@ -637,41 +682,80 @@ def _product(loop: Loop, R, nxt, sig, mon: Monitors, extra):
         return cols
 
     M = int(np.prod(radix, dtype=np.int64)) if radix else 1
+    reads = sorted({r for refs, _, _ in mon.conds for r in refs if r in loop.types})  # not the _tN monitor outputs
+    scols = sig.columns(reads)
+    flat = nxt.reshape(-1)
     start_s = int(np.searchsorted(R, loop.pack([np.array([x]) for x in loop.init])[0]))
     start = start_s * M + (int(pack([np.array([x]) for x in init_m])[0]) if radix else 0)
-    parent = {start: (None, None)}
-    frontier = np.array([start], dtype=np.int64)
+    seen = np.array([start], dtype=np.int64)
+    frontier = seen
     all_nodes = [frontier]
-    edges = []  # (src node, edge index into sig, dst node)
+    par = [(frontier, np.array([-1], dtype=np.int64), np.array([-1], dtype=np.int64))]  # (node, parent, edge)
+    edges = []  # (src node, edge index into sig, dst node), only those extra.edge_mask keeps
+    keep = getattr(extra, "edge_mask", None)
+    NM = R.size * M  # node ids are below NM
+    pair_ok = NM < 3_000_000_000  # NM * NM fits int64
+    per = max(1, CHUNK // F)
     while frontier.size:
-        s_idx, m_key = frontier // M, frontier % M
-        e = (np.repeat(s_idx, F) * F + np.tile(np.arange(F), frontier.size))
-        src = np.repeat(frontier, F)
-        esig = {k: v[e] for k, v in sig.items()}
-        mcols = [c for c in unpack(np.repeat(m_key, F))] if radix else []
-        cond, nm = mon.eval(esig, mcols[:len(mon.radix)])
-        more, bad = extra.step(cond, mcols[len(mon.radix):])
-        dst = nxt.reshape(-1)[e] * M + (pack(nm + more) if radix else 0)
-        edges.append((src, e, dst))
-        if bad is not None and bad.any():
-            j = int(np.argmax(bad))
-            return {"violation": (int(src[j]), int(e[j])), "parent": parent, "M": M}
-        new, first = np.unique(dst, return_index=True)
-        fresh = ~np.isin(new, np.concatenate(all_nodes))
-        for k, j in zip(new[fresh], first[fresh]):
-            parent[int(k)] = (int(src[j]), int(e[j]))
+        found = []
+        for i in range(0, frontier.size, per):
+            fr = frontier[i:i + per]
+            s_idx, m_key = fr // M, fr % M
+            e = np.repeat(s_idx, F) * F + np.tile(np.arange(F), fr.size)
+            src = np.repeat(fr, F)
+            esig = {k: c[e] for k, c in scols.items()} or {"": np.zeros(e.size, dtype=np.int8)}
+            mcols = unpack(np.repeat(m_key, F)) if radix else []
+            cond, nm = mon.eval(esig, mcols[:nm_])
+            more, bad = extra.step(cond, mcols[nm_:])
+            dst = flat[e].astype(np.int64) * M + (pack(nm + more) if radix else 0)
+            if bad is not None and bad.any():
+                j = int(np.argmax(bad))
+                return {"violation": (int(src[j]), int(e[j])), "parent": _Parents(par), "M": M}
+            if keep is not None:
+                k = keep(mcols[nm_:], more)
+                ks, ke, kd = src[k], e[k], dst[k]
+                if pair_ok:  # many free values lead to the same node: one edge per (src, dst) is enough
+                    _, j = np.unique(ks * NM + kd, return_index=True)
+                    ks, ke, kd = ks[j], ke[j], kd[j]
+                edges.append((ks, ke, kd))
+            new, first = np.unique(dst, return_index=True)
+            found.append((new, src[first], e[first]))
+        new = np.concatenate([f[0] for f in found])
+        new, first = np.unique(new, return_index=True)  # the same node from two chunks: the first one wins
+        psrc = np.concatenate([f[1] for f in found])[first]
+        pe = np.concatenate([f[2] for f in found])[first]
+        fresh = ~np.isin(new, seen, assume_unique=True)
         frontier = new[fresh]
+        par.append((frontier, psrc[fresh], pe[fresh]))
+        seen = np.union1d(seen, frontier)
         all_nodes.append(frontier)
-    return {"nodes": np.concatenate(all_nodes), "edges": edges, "parent": parent, "M": M, "unpack": unpack}
+    return {"nodes": np.concatenate(all_nodes), "edges": edges, "parent": _Parents(par), "M": M, "unpack": unpack}
+
+
+class _Parents:
+    """BFS tree: for each node, the node and edge it was first reached by (-1 for the start)."""
+
+    def __init__(self, parts):
+        n = np.concatenate([p[0] for p in parts])
+        o = np.argsort(n, kind="stable")
+        self.n = n[o]
+        self.src = np.concatenate([p[1] for p in parts])[o]
+        self.e = np.concatenate([p[2] for p in parts])[o]
+
+    def path_to(self, node: int) -> list:
+        out = []
+        while True:
+            i = int(np.searchsorted(self.n, node))
+            if self.src[i] < 0:
+                break
+            out.append(int(self.e[i]))
+            node = int(self.src[i])
+        out.reverse()
+        return out
 
 
 def _path_to(parent, node):
-    out = []
-    while parent[node][0] is not None:
-        p, e = parent[node]
-        out.insert(0, e)
-        node = p
-    return out
+    return parent.path_to(node)
 
 
 class _NoExtra:
@@ -695,6 +779,11 @@ class _Respond:
         pend = (cols[0].astype(bool) | cond(self.ids["trigger"])) & ~cond(self.ids["goal"])
         counted = pend & ~cond(self.ids["unless"]) if "unless" in self.ids else pend
         return [pend.astype(np.int64), counted.astype(np.int64)], None
+
+    @staticmethod
+    def edge_mask(cols, more):
+        """Only edges between counted nodes matter for the worst wait (prove_property)."""
+        return cols[1].astype(bool) & more[1].astype(bool)
 
 
 def falsify(loop: Loop, props: list, runs: int = 2000, ticks: int = 300, seed: int = 0) -> dict:
@@ -770,11 +859,9 @@ def prove_property(loop: Loop, explored, prop: Prop) -> TemporalProof:
     nodes, M, unpack = r["nodes"], r["M"], r["unpack"]
     counted = unpack(nodes % M)[-1].astype(bool)
     cn = np.sort(nodes[counted])
-    src = np.concatenate([e[0] for e in r["edges"]])
-    dst = np.concatenate([e[2] for e in r["edges"]])
-    eid = np.concatenate([e[1] for e in r["edges"]])
-    keep = np.isin(src, cn) & np.isin(dst, cn)
-    src, dst, eid = src[keep], dst[keep], eid[keep]
+    src = np.concatenate([e[0] for e in r["edges"]] + [np.zeros(0, dtype=np.int64)])
+    dst = np.concatenate([e[2] for e in r["edges"]] + [np.zeros(0, dtype=np.int64)])
+    eid = np.concatenate([e[1] for e in r["edges"]] + [np.zeros(0, dtype=np.int64)])
     si, di = np.searchsorted(cn, src), np.searchsorted(cn, dst)
     # peel sinks: height[v] = longest chain of counted ticks starting at v
     alive = np.ones(cn.size, dtype=bool)
@@ -831,8 +918,10 @@ def fmt_trace(loop: Loop, explored, trace: list, show: list = None) -> list:
     show = show or [o for o, _, _ in s.outputs] + [f"{m}.{v.name}" for m, v in loop.state_vars if m in loop.h.envs]
     lines = []
     for t, e in enumerate(trace):
+        here = sig.at([e])
+
         def val(k):
-            return fmt_value(domain(loop.types[k])[int(sig[k][e])])
+            return fmt_value(domain(loop.types[k])[int(here[k][0])])
         free = ", ".join(f"{k}={val(k)}" for k, _ in loop.free if val(k) not in ("false", "0") or len(loop.free) < 4)
         lines.append(f"t={t:<3} {free or '-':<40} | " + ", ".join(f"{k}={val(k)}" for k in show))
     return lines
